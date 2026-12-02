@@ -323,7 +323,7 @@ async function handleRequest({request,env}) {
     if(user.role!=="admin")return json({error:"Only the optometry administrator can create clinical records."},403);
     const x=await body(request);
     const required=["patient_email","record_date","record_type","od_sph","od_cyl","od_axis","os_sph","os_cyl","os_axis","add","pd","visual_acuity_od","visual_acuity_os","iop_od","iop_os","anterior_segment","posterior_segment","assessment","plan","referral","clinical_notes"];
-    if(!x||required.some(k=>typeof x[k]!=="string"||x[k].length>2000)||!validEmail(x.patient_email)||!/^\\d{4}-\\d{2}-\\d{2}$/.test(x.record_date)||!["spectacle_prescription","contact_lens","comprehensive_exam","follow_up"].includes(x.record_type))return json({error:"Complete the required patient and examination fields."},400);
+    if(!x||required.some(k=>typeof x[k]!=="string"||x[k].length>2000)||!validEmail(x.patient_email)||!/^\d{4}-\d{2}-\d{2}$/.test(x.record_date)||!["spectacle_prescription","contact_lens","comprehensive_exam","follow_up"].includes(x.record_type))return json({error:"Complete the required patient and examination fields."},400);
     const patient=await env.DB.prepare("SELECT id,name,email FROM users WHERE email=?").bind(x.patient_email.trim().toLowerCase()).first();
     if(!patient)return json({error:"No customer account found for that email. Ask the patient to register first."},404);
     if(!env.PATIENT_RECORDS_KEY)return json({error:"Clinical record encryption is not configured. Add the PATIENT_RECORDS_KEY Cloudflare secret first."},503);
