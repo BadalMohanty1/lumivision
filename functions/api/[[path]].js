@@ -32,6 +32,14 @@ async function ensurePatientRecords(DB){
  await DB.prepare("CREATE TABLE IF NOT EXISTS patient_records (id TEXT PRIMARY KEY,patient_user_id TEXT NOT NULL,created_by TEXT NOT NULL,record_date TEXT NOT NULL,record_type TEXT NOT NULL,iv TEXT NOT NULL,ciphertext TEXT NOT NULL,created_at TEXT NOT NULL DEFAULT (datetime('now')),updated_at TEXT NOT NULL DEFAULT (datetime('now')))").run();
  await DB.prepare("CREATE INDEX IF NOT EXISTS idx_patient_records_user_date ON patient_records(patient_user_id,record_date DESC)").run();
 }
+async function ensurePhase7(DB){
+ await DB.prepare("CREATE TABLE IF NOT EXISTS patient_consents (patient_user_id TEXT NOT NULL,consent_type TEXT NOT NULL,status TEXT NOT NULL CHECK(status IN ('granted','declined','revoked')),notes TEXT,recorded_by TEXT NOT NULL,updated_at TEXT NOT NULL DEFAULT (datetime('now')),PRIMARY KEY(patient_user_id,consent_type))").run();
+ await DB.prepare("CREATE TABLE IF NOT EXISTS patient_audit_logs (id TEXT PRIMARY KEY,actor_user_id TEXT NOT NULL,action TEXT NOT NULL,target_user_id TEXT,details TEXT,created_at TEXT NOT NULL DEFAULT (datetime('now')))").run();
+ await DB.prepare("CREATE INDEX IF NOT EXISTS patient_audit_target_idx ON patient_audit_logs(target_user_id,created_at DESC)").run();
+}
+async function logPatientAudit(DB,actor,action,target,details=""){
+ await DB.prepare("INSERT INTO patient_audit_logs(id,actor_user_id,action,target_user_id,details) VALUES(?,?,?,?,?)").bind(id(),actor,action,target||null,String(details).slice(0,300)).run();
+}
 async function ensureAppointmentTime(DB){
  const info=await DB.prepare("PRAGMA table_info(appointments)").all();
  if(!info.results.some(c=>c.name==="preferred_time"))await DB.prepare("ALTER TABLE appointments ADD COLUMN preferred_time TEXT").run();
@@ -171,6 +179,80 @@ export async function onRequest({request,env}) {
    return json({records});
   }
 
+  if(path==="/api/admin/patients"&&method==="GET"){
+   if(!user||user.role!=="admin")return json({error:"Administrator access required."},403);
+   await ensurePhase7(env.DB);
+   const q=(url.searchParams.get("q")||"").trim().slice(0,100);
+   const like="%"+q.replace(/[\\%_]/g,"\\  if(path==="/api/me"&&method==="GET")return json({user});")+"%";
+   const rows=await env.DB.prepare("SELECT u.id,u.name,u.email,u.phone,u.created_at,(SELECT COUNT(*) FROM patient_records pr WHERE pr.patient_user_id=u.id) AS record_count,(SELECT COUNT(*) FROM appointments ap WHERE ap.user_id=u.id) AS appointment_count FROM users u WHERE u.role='customer' AND (?='' OR u.name LIKE ? ESCAPE '\\' OR u.email LIKE ? ESCAPE '\\' OR COALESCE(u.phone,'') LIKE ? ESCAPE '\\') ORDER BY u.name LIMIT 100").bind(q,like,like,like).all();
+   await logPatientAudit(env.DB,user.id,"patient_directory_view",null,"query="+q);
+   return json({patients:rows.results});
+  }
+  if(path==="/api/admin/patient-timeline"&&method==="GET"){
+   if(!user||user.role!=="admin")return json({error:"Administrator access required."},403);
+   await ensurePhase7(env.DB);await ensurePatientRecords(env.DB);
+   const email=(url.searchParams.get("email")||"").trim().toLowerCase();
+   if(!validEmail(email))return json({error:"Enter a valid registered patient email."},400);
+   const patient=await env.DB.prepare("SELECT id,name,email,phone,created_at FROM users WHERE email=? AND role='customer'").bind(email).first();
+   if(!patient)return json({error:"Patient account not found."},404);
+   const [ap,ord,rec,cons]=await Promise.all([
+    env.DB.prepare("SELECT id,service,preferred_date,preferred_time,status,notes,created_at FROM appointments WHERE user_id=? ORDER BY created_at DESC LIMIT 100").bind(patient.id).all(),
+    env.DB.prepare("SELECT id,items_json,total_amount,status,created_at FROM orders WHERE user_id=? ORDER BY created_at DESC LIMIT 100").bind(patient.id).all(),
+    env.DB.prepare("SELECT id,record_date,record_type,iv,ciphertext,created_at FROM patient_records WHERE patient_user_id=? ORDER BY record_date DESC,created_at DESC LIMIT 100").bind(patient.id).all(),
+    env.DB.prepare("SELECT consent_type,status,notes,updated_at FROM patient_consents WHERE patient_user_id=? ORDER BY consent_type").bind(patient.id).all()
+   ]);
+   if(rec.results.length&&!env.PATIENT_RECORDS_KEY)return json({error:"Clinical record encryption key is not configured."},503);
+   const records=[];for(const row of rec.results){try{records.push({id:row.id,record_date:row.record_date,record_type:row.record_type,created_at:row.created_at,...await decryptPatientRecord(row.iv,row.ciphertext,env.PATIENT_RECORDS_KEY)})}catch(e){return json({error:"A clinical record could not be decrypted. Check PATIENT_RECORDS_KEY."},500)}}
+   await logPatientAudit(env.DB,user.id,"patient_timeline_view",patient.id,"records="+records.length+";appointments="+ap.results.length);
+   return json({patient,appointments:ap.results,orders:ord.results,records,consents:cons.results});
+  }
+  if(path==="/api/admin/patient-consent"&&(method==="GET"||method==="POST")){
+   if(!user||user.role!=="admin")return json({error:"Administrator access required."},403);
+   await ensurePhase7(env.DB);
+   if(method==="POST"){
+    const x=await body(request),email=String(x?.email||"").trim().toLowerCase(),type=String(x?.consent_type||"").trim(),status=x?.status;
+    if(!validEmail(email)||!["clinical_records","appointment_communications","data_processing"].includes(type)||!["granted","declined","revoked"].includes(status)||typeof (x.notes||"")!=="string"||(x.notes||"").length>500)return json({error:"Check patient email, consent type, status and notes."},400);
+    const patient=await env.DB.prepare("SELECT id FROM users WHERE email=? AND role='customer'").bind(email).first();if(!patient)return json({error:"Patient account not found."},404);
+    await env.DB.prepare("INSERT INTO patient_consents(patient_user_id,consent_type,status,notes,recorded_by,updated_at) VALUES(?,?,?,?,?,datetime('now')) ON CONFLICT(patient_user_id,consent_type) DO UPDATE SET status=excluded.status,notes=excluded.notes,recorded_by=excluded.recorded_by,updated_at=datetime('now')").bind(patient.id,type,status,(x.notes||"").trim(),user.id).run();
+    await logPatientAudit(env.DB,user.id,"patient_consent_"+status,patient.id,type);
+    return json({ok:true,message:"Consent status recorded."});
+   }
+   const email=(url.searchParams.get("email")||"").trim().toLowerCase();if(!validEmail(email))return json({error:"Enter a valid patient email."},400);
+   const patient=await env.DB.prepare("SELECT id FROM users WHERE email=? AND role='customer'").bind(email).first();if(!patient)return json({error:"Patient account not found."},404);
+   const rows=await env.DB.prepare("SELECT consent_type,status,notes,updated_at FROM patient_consents WHERE patient_user_id=? ORDER BY consent_type").bind(patient.id).all();
+   await logPatientAudit(env.DB,user.id,"patient_consent_view",patient.id,"");
+   return json({consents:rows.results});
+  }
+  if(path==="/api/admin/follow-ups"&&method==="GET"){
+   if(!user||user.role!=="admin")return json({error:"Administrator access required."},403);
+   await ensurePatientRecords(env.DB);await ensurePhase7(env.DB);
+   if(!env.PATIENT_RECORDS_KEY)return json({error:"Clinical record encryption key is not configured."},503);
+   const rows=await env.DB.prepare("SELECT pr.id,pr.patient_user_id,pr.record_date,pr.record_type,pr.iv,pr.ciphertext,u.name,u.email,u.phone FROM patient_records pr JOIN users u ON u.id=pr.patient_user_id ORDER BY pr.record_date DESC LIMIT 500").all();
+   const today=new Date().toISOString().slice(0,10),items=[];
+   for(const row of rows.results){try{const data=await decryptPatientRecord(row.iv,row.ciphertext,env.PATIENT_RECORDS_KEY);if(data.follow_up_date)items.push({record_id:row.id,patient_user_id:row.patient_user_id,name:row.name,email:row.email,phone:row.phone,record_date:row.record_date,follow_up_date:data.follow_up_date,recommendation:data.follow_up_recommendation||"",status:data.follow_up_date<today?"overdue":data.follow_up_date===today?"due_today":"upcoming"});}catch(e){console.error("Follow-up decrypt failed",row.id);}}
+   items.sort((a,b)=>a.follow_up_date.localeCompare(b.follow_up_date));
+   await logPatientAudit(env.DB,user.id,"follow_up_list_view",null,"items="+items.length);
+   return json({follow_ups:items,today});
+  }
+  if(path==="/api/admin/audit-logs"&&method==="GET"){
+   if(!user||user.role!=="admin")return json({error:"Administrator access required."},403);
+   await ensurePhase7(env.DB);
+   const rows=await env.DB.prepare("SELECT l.id,l.action,l.details,l.created_at,a.name AS actor_name,a.email AS actor_email,p.name AS patient_name,p.email AS patient_email FROM patient_audit_logs l LEFT JOIN users a ON a.id=l.actor_user_id LEFT JOIN users p ON p.id=l.target_user_id ORDER BY l.created_at DESC LIMIT 200").all();
+   return json({logs:rows.results});
+  }
+  if(path==="/api/admin/phase7-summary"&&method==="GET"){
+   if(!user||user.role!=="admin")return json({error:"Administrator access required."},403);
+   await ensurePhase7(env.DB);await ensurePatientRecords(env.DB);
+   const [patients,records,appointments,orders,openAppts,openOrders]=await Promise.all([
+    env.DB.prepare("SELECT COUNT(*) AS n FROM users WHERE role='customer'").first(),
+    env.DB.prepare("SELECT COUNT(*) AS n FROM patient_records").first(),
+    env.DB.prepare("SELECT COUNT(*) AS n FROM appointments").first(),
+    env.DB.prepare("SELECT COUNT(*) AS n FROM orders").first(),
+    env.DB.prepare("SELECT COUNT(*) AS n FROM appointments WHERE status NOT IN ('completed','cancelled')").first(),
+    env.DB.prepare("SELECT COUNT(*) AS n FROM orders WHERE status NOT IN ('fulfilled','delivered','cancelled')").first()
+   ]);
+   return json({patients:patients.n,clinical_records:records.n,appointments:appointments.n,orders:orders.n,open_appointments:openAppts.n,open_orders:openOrders.n});
+  }
   if(path==="/api/me"&&method==="GET")return json({user});
   if(path==="/api/admin/product-image"&&method==="POST"){
    if(user.role!=="admin")return json({error:"Administrator access required."},403);
