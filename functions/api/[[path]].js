@@ -222,7 +222,11 @@ export async function onRequest({request,env}) {
    const counts=new Map();for(const item of x.items){const pid=Number(item.id);counts.set(pid,(counts.get(pid)||0)+1);}
    for(const [pid,count] of counts){const product=catalogue.get(pid);if(!product)return json({error:"A selected product is no longer available."},409);if(product.stock<count)return json({error:"Insufficient stock for "+product.name+". Please contact LUMIVISION."},409);}
    const items=x.items.map(i=>{const p=catalogue.get(Number(i.id));return {id:p.id,name:p.name,price:p.price,category:p.category,shape:p.shape,material:p.material}});
-   const total=items.reduce((sum,p)=>sum+p.price,0),oid=id();await env.DB.prepare("INSERT INTO orders(id,user_id,items_json,total_amount,notes) VALUES(?,?,?,?,?)").bind(oid,user.id,JSON.stringify(items),total,typeof x.notes==="string"?x.notes.slice(0,1200):null).run();return json({ok:true,id:oid,total},201);
+   const total=items.reduce((sum,p)=>sum+p.price,0),oid=id();
+   let details={};try{details=JSON.parse(typeof x.notes==="string"?x.notes:"{}")}catch{}
+   details.order_tracking="placed";details.inventory_deducted=false;
+   await env.DB.prepare("INSERT INTO orders(id,user_id,items_json,total_amount,status,notes) VALUES(?,?,?,?,?,?)").bind(oid,user.id,JSON.stringify(items),total,"placed",JSON.stringify(details)).run();
+   return json({ok:true,id:oid,total,status:"placed"},201);
   }
 
   if(path==="/api/orders/payment-reference"&&method==="PATCH"){
@@ -244,7 +248,34 @@ export async function onRequest({request,env}) {
    if(user.role!=="admin")return json({error:"Administrator access required."},403);const x=await body(request);if(!x?.id||!["requested","confirmed","completed","cancelled"].includes(x.status))return json({error:"Invalid status."},400);await env.DB.prepare("UPDATE appointments SET status=? WHERE id=?").bind(x.status,x.id).run();return json({ok:true});
   }
   if(path==="/api/admin/order-status"&&method==="PATCH"){
-   if(user.role!=="admin")return json({error:"Administrator access required."},403);const x=await body(request);if(!x?.id||!["enquiry","confirmed","fulfilled","cancelled"].includes(x.status))return json({error:"Invalid status."},400);await env.DB.prepare("UPDATE orders SET status=? WHERE id=?").bind(x.status,x.id).run();return json({ok:true});
+   if(user.role!=="admin")return json({error:"Administrator access required."},403);
+   const x=await body(request),allowed=["placed","confirmed","processing","shipped","delivered","cancelled"];
+   if(!x?.id||!allowed.includes(x.status))return json({error:"Choose a valid order tracking status."},400);
+   const row=await env.DB.prepare("SELECT id,status,items_json,notes FROM orders WHERE id=?").bind(x.id).first();
+   if(!row)return json({error:"Order not found."},404);
+   const current=({enquiry:"placed",fulfilled:"delivered"}[row.status]||row.status||"placed");
+   if(current===x.status)return json({ok:true,status:current});
+   const transitions={placed:["confirmed","cancelled"],confirmed:["processing","cancelled"],processing:["shipped","cancelled"],shipped:["delivered"],delivered:[],cancelled:[]};
+   if(!transitions[current]||!transitions[current].includes(x.status))return json({error:"This order cannot move from "+current+" to "+x.status+"."},409);
+   let details={};try{details=JSON.parse(row.notes||"{}")}catch{}
+   let items=[];try{items=JSON.parse(row.items_json||"[]")}catch{}
+   const counts=new Map();for(const item of items){const pid=Number(item.id);if(Number.isInteger(pid)&&pid>0)counts.set(pid,(counts.get(pid)||0)+1);}
+   if(x.status==="confirmed"&&!details.inventory_deducted){
+    if(!counts.size)return json({error:"This order has no valid product details; inventory was not changed."},409);
+    const productRows=await env.DB.prepare("SELECT id,name,stock,active FROM products WHERE id IN ("+[...counts.keys()].map(()=>"?").join(",")+")").bind(...counts.keys()).all();
+    const products=new Map(productRows.results.map(p=>[p.id,p]));
+    for(const [pid,count] of counts){const p=products.get(pid);if(!p||!p.active)return json({error:"A product in this order is no longer active. Inventory was not deducted."},409);if(p.stock<count)return json({error:"Insufficient stock for "+p.name+". Available: "+p.stock+", required: "+count+". Order remains placed."},409);}
+    const deducted=[];
+    for(const [pid,count] of counts){const result=await env.DB.prepare("UPDATE products SET stock=stock-?,updated_at=datetime('now') WHERE id=? AND active=1 AND stock>=?").bind(count,pid,count).run();if(!result.meta.changes){for(const d of deducted)await env.DB.prepare("UPDATE products SET stock=stock+?,updated_at=datetime('now') WHERE id=?").bind(d.count,d.id).run();return json({error:"Stock changed while confirming this order. No inventory was deducted; refresh and retry."},409);}deducted.push({id:pid,count});}
+    details.inventory_deducted=true;details.inventory_deducted_at=new Date().toISOString();
+   }
+   if(x.status==="cancelled"&&details.inventory_deducted){
+    for(const [pid,count] of counts)await env.DB.prepare("UPDATE products SET stock=stock+?,updated_at=datetime('now') WHERE id=?").bind(count,pid).run();
+    details.inventory_deducted=false;details.inventory_restored_at=new Date().toISOString();
+   }
+   details.order_tracking=x.status;
+   await env.DB.prepare("UPDATE orders SET status=?,notes=? WHERE id=?").bind(x.status,JSON.stringify(details),x.id).run();
+   return json({ok:true,status:x.status,inventory_deducted:!!details.inventory_deducted});
   }
   return json({error:"Not found."},404);
  }catch(e){console.error("LUMIVISION API request failed",path,e);const detail=String(e?.message||"Unknown server error").replace(/[\\r\\n]/g," ").slice(0,220);return json({error:"Server error: "+detail},500)}
