@@ -175,7 +175,7 @@ footer{background:#050605!important}
  .links{display:none!important}
 }
 </style></head><body>
-<header><div class="wrap"><nav><a class="brand" href="#"><span class="mark">L</span><span>LUMIVISION<small>EYE & VISION CARE</small></span></a><div class="links"><a href="#shop">Shop</a><a href="#services">Services</a><a href="#about">About</a><a href="#appointment">Appointment</a><a href="#contact">Contact</a></div><a class="btn" href="#shop">Shop eyewear</a><button class="mobile-menu-button" id="mobile-menu-button" aria-label="Open navigation menu" aria-expanded="false">☰</button></nav><div class="mobile-menu" id="mobile-menu"><a href="#shop">Shop eyewear</a><a href="#services">Eye care services</a><a href="#about">About LUMIVISION</a><a href="#appointment">Appointments</a><a href="#contact">Contact</a></div></div></header>
+<header><div class="wrap"><nav><a class="brand" href="#"><span class="mark">L</span><span>LUMIVISION<small>EYE & VISION CARE</small></span></a><div class="links"><a href="#shop">Shop</a><a href="#services">Services</a><a href="#about">About</a><a href="#appointment">Appointment</a><a href="#contact">Contact</a></div><a class="btn" href="#shop">Shop eyewear</a><button class="account-nav" id="account-open" type="button">SIGN IN</button><button class="mobile-menu-button" id="mobile-menu-button" aria-label="Open navigation menu" aria-expanded="false">☰</button></nav><div class="mobile-menu" id="mobile-menu"><a href="#shop">Shop eyewear</a><a href="#services">Eye care services</a><a href="#about">About LUMIVISION</a><a href="#appointment">Appointments</a><a href="#contact">Contact</a></div></div></header>
 <main><section class="hero"><div class="wrap hero-grid"><div><div class="eyebrow">THE ART OF SEEING</div><h1>See the world,<br><em style='color:#c6a66b'>beautifully.</em></h1><p>Discover distinctive frames, considered lenses and expert optometry — curated around the way you see and live.</p><a class="btn" href="#appointment">Book your private consultation</a></div><div class="art" role="img" aria-label="Stylised eye illustration"><div class="eye"><div class="iris"></div></div></div></div></section>
 
 <section id="shop"><div class="wrap">
@@ -211,7 +211,7 @@ const demoProducts=[
 ];
 const bag=[];
 const frameSvg=(style)=>{let shape=style==='round'?'<circle cx="83" cy="65" r="34"/><circle cx="167" cy="65" r="34"/>':style==='cat'?'<path d="M45 42 Q85 32 119 48 L110 88 Q85 105 59 83 Z"/><path d="M121 48 Q155 32 195 42 L181 83 Q155 105 130 88 Z"/>':style==='aviator'?'<path d="M45 35 Q80 24 115 42 L105 91 Q78 118 58 83 Z"/><path d="M125 42 Q160 24 195 35 L182 83 Q162 118 135 91 Z"/>':style==='square'?'<rect x="48" y="35" width="65" height="62" rx="12"/><rect x="127" y="35" width="65" height="62" rx="12"/>':'<rect x="45" y="39" width="70" height="54" rx="12"/><rect x="125" y="39" width="70" height="54" rx="12"/>';return '<svg viewBox="0 0 240 130" role="img" aria-label="Illustration of eyeglass frame"><g fill="none" stroke="#174e49" stroke-width="7" stroke-linejoin="round">'+shape+'<path d="M115 58 Q120 52 125 58 M45 52 L24 43 M195 52 L216 43" stroke-linecap="round"/></g></svg>'};
-function renderProducts(){const q=document.getElementById('product-search').value.toLowerCase();const cat=document.getElementById('product-category').value;const shape=document.getElementById('product-shape').value;const list=demoProducts.filter(p=>(cat==='all'||p.category===cat)&&(shape==='all'||p.shape===shape)&&(p.name+' '+p.material+' '+p.category).toLowerCase().includes(q));const grid=document.getElementById('product-grid');if(!list.length){grid.innerHTML='<div class="empty-products">No matching frames. Try another search or filter.</div>';return}grid.innerHTML=list.map(p=>'<article class="product"><div class="product-visual"><span class="product-tag">'+p.tag+'</span>'+frameSvg(p.style)+'</div><div class="product-info"><h3>'+p.name+'</h3><div class="product-meta">'+p.material+' · '+p.shape+'</div><div class="price">₹'+p.price.toLocaleString('en-IN')+'</div><div class="sample-note">Sample price · Confirm before purchase</div><div class="product-actions"><button class="add" type="button" onclick="addToBag('+p.id+')">Add to bag</button><button class="ask" type="button" onclick="askProduct('+p.id+')">Enquire</button></div></div></article>').join('')}
+function renderProducts(){const q=document.getElementById('product-search').value.toLowerCase();const cat=document.getElementById('product-category').value;const shape=document.getElementById('product-shape').value;const list=demoProducts.filter(p=>(cat==='all'||p.category===cat)&&(shape==='all'||p.shape===shape)&&(p.name+' '+p.material+' '+p.category).toLowerCase().includes(q));const grid=document.getElementById('product-grid');if(!list.length){grid.innerHTML='<div class="empty-products">No matching frames. Try another search or filter.</div>';return}grid.innerHTML=list.map(p=>'<article class="product"><div class="product-visual"><span class="product-tag">'+p.tag+'</span>'+frameSvg(p.style)+'</div><div class="product-info"><h3>'+p.name+'</h3><div class="product-meta">'+p.material+' · '+p.shape+'</div><div class="price">₹'+p.price.toLocaleString('en-IN')+'</div><div class="sample-note">Sample price · Confirm before purchase</div><div class="product-actions"><button class="add" type="button" onclick="addToBag('+p.id+')">Add to bag</button><button class="ask" type="button" onclick="askProduct('+p.id+')">Enquire</button></div><button class="wish-btn" type="button" onclick="toggleWish('+p.id+')">♡ Save to wishlist</button></div></article>').join('')}
 function addToBag(id){const p=demoProducts.find(x=>x.id===id);bag.push(p);document.getElementById('cart-count').textContent=bag.length}
 function orderText(items){return 'Hello LUMIVISION, I would like to enquire about these spectacle frames:%0A'+items.map((p,i)=>(i+1)+'. '+encodeURIComponent(p.name)+' - ₹'+p.price).join('%0A')+'%0AThese are sample catalogue prices. Please confirm availability, final price and lens options.'}
 function askProduct(id){const p=demoProducts.find(x=>x.id===id);window.open('https://wa.me/919348528182?text='+orderText([p]),'_blank')}
@@ -222,4 +222,79 @@ document.getElementById('send-cart').addEventListener('click',()=>{if(!bag.lengt
 renderProducts();
 document.getElementById('booking').addEventListener('submit',function(e){e.preventDefault();const n='919348528182';const v=id=>document.getElementById(id).value||'Not specified';const msg='Appointment request - LUMIVISION Eye & Vision Care%0AName: '+encodeURIComponent(v('name'))+'%0APhone: '+encodeURIComponent(v('phone'))+'%0AService: '+encodeURIComponent(v('service'))+'%0APreferred date: '+encodeURIComponent(v('date'))+'%0ANotes: '+encodeURIComponent(v('message'));window.open('https://wa.me/'+n+'?text='+msg,'_blank')});</script>
 <!-- LUMIVISION luxury storefront release: 2026-12-03 -->
+
+<style>
+.account-nav{border:1px solid #c6a66b;background:transparent;color:#e9d7ad;padding:11px 15px;font-size:10px;letter-spacing:.13em;cursor:pointer}
+.wish-btn{margin-top:9px;background:transparent;border:0;color:#d6bd87;text-align:left;padding:7px 0;cursor:pointer;font-size:11px;letter-spacing:.06em}
+#account-layer{display:none;position:fixed;inset:0;z-index:30;background:#000b;overflow:auto;padding:5vh 16px}
+#account-layer.open{display:block}
+.account-panel{max-width:760px;margin:0 auto;background:#111712;border:1px solid #9a8050;color:#f4f0e6;padding:28px;box-shadow:0 25px 90px #000b}
+.account-top{display:flex;justify-content:space-between;align-items:center;gap:15px;border-bottom:1px solid #454234;padding-bottom:15px}
+.account-panel h2{font:30px Georgia,serif;margin:8px 0;color:#e8d5a9}
+.account-close{background:transparent;border:1px solid #85724e;color:#e8d5a9;padding:8px 12px;cursor:pointer}
+.account-tabs{display:flex;gap:8px;margin:18px 0}
+.account-tabs button,.account-action{background:#c6a66b;color:#111;padding:10px 15px;border:0;cursor:pointer;font-weight:700}
+.account-tabs button.active{background:#f0d69f}
+.account-form{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.account-form input{min-width:0;width:100%;padding:13px;background:#1a241e;border:1px solid #586052;color:#fff}
+.account-form button{grid-column:1/-1}
+.account-message{color:#e3c98d;font-size:13px;min-height:22px;margin:10px 0}
+.account-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:18px}
+.account-card{border:1px solid #4b4c3d;padding:15px;background:#18201b;overflow-wrap:anywhere}
+.account-card h3{font:20px Georgia,serif;color:#e8d5a9;margin:0 0 8px}
+.account-card p{font-size:13px;color:#c4c3b8;margin:5px 0}
+.account-list{font-size:13px;color:#ddd;margin:8px 0}
+.account-list li{margin:7px 0}
+.account-panel label{font-size:12px;color:#d6c69f}
+@media(max-width:600px){#account-layer{padding:12px}.account-panel{padding:18px}.account-form,.account-grid{grid-template-columns:1fr}.account-form button{grid-column:auto}}
+</style>
+<div id="account-layer" aria-hidden="true"><div class="account-panel">
+ <div class="account-top"><div><div class="eyebrow">LUMIVISION PRIVATE ACCOUNT</div><h2 id="account-title">Welcome</h2></div><button class="account-close" id="account-close" type="button">CLOSE ✕</button></div>
+ <div id="account-auth">
+  <div class="account-tabs"><button id="tab-login" class="active" type="button">Sign in</button><button id="tab-register" type="button">Create account</button></div>
+  <form id="account-form" class="account-form">
+   <input id="account-name" placeholder="Full name" autocomplete="name" style="display:none">
+   <input id="account-email" type="email" placeholder="Email address" autocomplete="email" required>
+   <input id="account-password" type="password" placeholder="Password (minimum 10 characters)" autocomplete="current-password" required minlength="10">
+   <button class="account-action" id="account-submit" type="submit">SIGN IN</button>
+  </form><p class="account-message" id="account-message" role="status"></p>
+  <p style="font-size:11px;color:#aaa99e">Your account is protected by server-side authentication. Never share your password or OTP.</p>
+ </div>
+ <div id="account-dashboard" hidden>
+  <p id="account-welcome" style="color:#c7bd9f"></p>
+  <div class="account-grid">
+   <div class="account-card"><h3>My profile</h3><form id="profile-form" class="account-form"><input id="profile-name" placeholder="Full name" required><input id="profile-phone" placeholder="Phone number"><button class="account-action">SAVE PROFILE</button></form></div>
+   <div class="account-card"><h3>My wishlist</h3><div id="my-wishlist" class="account-list">Loading…</div></div>
+   <div class="account-card"><h3>Appointments</h3><div id="my-appointments" class="account-list">Loading…</div></div>
+   <div class="account-card"><h3>Order enquiries</h3><div id="my-orders" class="account-list">Loading…</div></div>
+  </div>
+  <div id="admin-tools" hidden class="account-card" style="margin-top:14px"><h3>Administrator overview</h3><p>Recent customer appointments and order enquiries</p><div id="admin-appointments" class="account-list"></div><div id="admin-orders" class="account-list"></div></div>
+  <p style="margin-top:20px"><button id="account-logout" class="account-close" type="button">SIGN OUT</button></p>
+ </div>
+</div></div>
+<script>
+const LV_PRODUCTS=[{id:1,name:'Classic Rectangle',price:1299},{id:2,name:'Everyday Round',price:1499},{id:3,name:'Urban Square',price:1699},{id:4,name:'Grace Cat-Eye',price:1799},{id:5,name:'Aviator Classic',price:1999},{id:6,name:'Little Explorer',price:999}];
+let lvUser=null,lvWish=[];
+const $=id=>document.getElementById(id);
+async function lvApi(path,options={}){const res=await fetch('/api/'+path,{credentials:'same-origin',headers:{'content-type':'application/json',...(options.headers||{})},...options});const data=await res.json().catch(()=>({error:'Unexpected server response.'}));if(!res.ok)throw new Error(data.error||'Request failed');return data}
+function showAccount(){ $('account-layer').classList.add('open');$('account-layer').setAttribute('aria-hidden','false');$('account-message').textContent='';if(lvUser)loadDashboard(); }
+function closeAccount(){ $('account-layer').classList.remove('open');$('account-layer').setAttribute('aria-hidden','true'); }
+function setAccountTab(mode){const reg=mode==='register';$('account-name').style.display=reg?'block':'none';$('account-name').required=reg;$('account-password').autocomplete=reg?'new-password':'current-password';$('account-submit').textContent=reg?'CREATE ACCOUNT':'SIGN IN';$('tab-login').classList.toggle('active',!reg);$('tab-register').classList.toggle('active',reg);$('account-title').textContent=reg?'Create your account':'Welcome back';$('account-message').textContent='';$('account-form').dataset.mode=mode;}
+async function loadSession(){try{const d=await lvApi('me');lvUser=d.user;if(lvUser){$('account-open').textContent='MY ACCOUNT';}}catch{}}
+async function loadDashboard(){if(!lvUser)return;$('account-auth').hidden=true;$('account-dashboard').hidden=false;$('account-title').textContent=lvUser.role==='admin'?'Administrator':'My account';$('account-welcome').textContent='Signed in as '+lvUser.email+(lvUser.role==='admin'?' · Administrator':'');$('profile-name').value=lvUser.name||'';$('profile-phone').value=lvUser.phone||'';
+try{const [w,a,o]=await Promise.all([lvApi('wishlist'),lvApi('appointments'),lvApi('orders')]);lvWish=w.items||[];$('my-wishlist').innerHTML=lvWish.length?'<ul>'+lvWish.map(id=>'<li>'+LV_PRODUCTS.find(p=>p.id===id)?.name+'</li>').join('')+'</ul>':'No saved frames yet.';$('my-appointments').innerHTML=a.appointments.length?'<ul>'+a.appointments.map(x=>'<li>'+esc(x.service)+' · '+esc(x.preferred_date||'Date not set')+' · '+esc(x.status)+'</li>').join('')+'</ul>':'No appointments yet.';$('my-orders').innerHTML=o.orders.length?'<ul>'+o.orders.map(x=>'<li>Order enquiry · ₹'+Number(x.total_amount).toLocaleString('en-IN')+' · '+esc(x.status)+'</li>').join('')+'</ul>':'No order enquiries yet.';
+if(lvUser.role==='admin'){$('admin-tools').hidden=false;$('admin-appointments').innerHTML='<strong>Appointments</strong><ul>'+a.appointments.map(x=>'<li>'+esc(x.name)+' ('+esc(x.email)+') — '+esc(x.service)+' — '+esc(x.status)+' <select onchange="adminStatus(\'appointment-status\',\''+x.id+'\',this.value)"><option>requested</option><option>confirmed</option><option>completed</option><option>cancelled</option></select></li>').join('')+'</ul>';$('admin-orders').innerHTML='<strong>Order enquiries</strong><ul>'+o.orders.map(x=>'<li>'+esc(x.name)+' ('+esc(x.email)+') — ₹'+x.total_amount+' — '+esc(x.status)+' <select onchange="adminStatus(\'order-status\',\''+x.id+'\',this.value)"><option>enquiry</option><option>confirmed</option><option>fulfilled</option><option>cancelled</option></select></li>').join('')+'</ul>';}
+}catch(e){$('account-message').textContent=e.message}}
+function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+window.toggleWish=async function(pid){if(!lvUser){showAccount();$('account-message').textContent='Sign in to save frames to your wishlist.';return}try{if(lvWish.includes(pid)){await lvApi('wishlist?product_id='+pid,{method:'DELETE'});lvWish=lvWish.filter(x=>x!==pid)}else{await lvApi('wishlist',{method:'POST',body:JSON.stringify({product_id:pid})});lvWish.push(pid)}$('my-wishlist').innerHTML=lvWish.length?'<ul>'+lvWish.map(id=>'<li>'+LV_PRODUCTS.find(p=>p.id===id)?.name+'</li>').join('')+'</ul>':'No saved frames yet.'}catch(e){alert(e.message)}};
+window.adminStatus=async function(endpoint,id,status){try{await lvApi('admin/'+endpoint,{method:'PATCH',body:JSON.stringify({id,status})});}catch(e){alert(e.message)}};
+$('account-open').addEventListener('click',showAccount);$('mobile-account-open').addEventListener('click',e=>{e.preventDefault();showAccount()});$('account-close').addEventListener('click',closeAccount);$('account-layer').addEventListener('click',e=>{if(e.target===$('account-layer'))closeAccount()});$('tab-login').addEventListener('click',()=>setAccountTab('login'));$('tab-register').addEventListener('click',()=>setAccountTab('register'));
+$('account-form').addEventListener('submit',async e=>{e.preventDefault();const mode=e.currentTarget.dataset.mode||'login';$('account-message').textContent='Please wait…';try{const payload={email:$('account-email').value,password:$('account-password').value};if(mode==='register')payload.name=$('account-name').value;const d=await lvApi(mode==='register'?'register':'login',{method:'POST',body:JSON.stringify(payload)});lvUser=d.user;$('account-open').textContent='MY ACCOUNT';await loadDashboard()}catch(err){$('account-message').textContent=err.message}});
+$('profile-form').addEventListener('submit',async e=>{e.preventDefault();try{await lvApi('profile',{method:'PATCH',body:JSON.stringify({name:$('profile-name').value,phone:$('profile-phone').value||null})});lvUser.name=$('profile-name').value;lvUser.phone=$('profile-phone').value;$('account-message').textContent='Profile saved.'}catch(err){$('account-message').textContent=err.message}});
+$('account-logout').addEventListener('click',async()=>{try{await lvApi('logout',{method:'POST',body:'{}'})}catch{}lvUser=null;lvWish=[];$('account-dashboard').hidden=true;$('account-auth').hidden=false;$('account-open').textContent='SIGN IN';setAccountTab('login')});
+const oldSendCart=$('send-cart').onclick;
+$('send-cart').addEventListener('click',async()=>{if(lvUser&&bag.length){try{await lvApi('orders',{method:'POST',body:JSON.stringify({items:bag.map(p=>({id:p.id}))})})}catch(e){alert('Your WhatsApp enquiry can still be sent. Account order history: '+e.message)}}});
+const oldBooking=$('booking').addEventListener('submit',async function(){if(lvUser){try{await lvApi('appointments',{method:'POST',body:JSON.stringify({service:$('service').value||'General appointment',preferred_date:$('date').value,notes:$('message').value})})}catch(e){console.warn('Appointment was sent to WhatsApp; database copy failed:',e.message)}}});
+loadSession();
+</script>
 </body></html>
