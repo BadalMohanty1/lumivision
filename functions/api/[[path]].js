@@ -79,7 +79,7 @@ export async function onRequest({request,env}) {
    const x=await body(request);if(!x||!Array.isArray(x.items)||x.items.length<1||x.items.length>30)return json({error:"Your bag is empty or too large."},400);
    const catalogue=[{id:1,name:"Classic Rectangle",price:1299},{id:2,name:"Everyday Round",price:1499},{id:3,name:"Urban Square",price:1699},{id:4,name:"Grace Cat-Eye",price:1799},{id:5,name:"Aviator Classic",price:1999},{id:6,name:"Little Explorer",price:999}];
    const items=x.items.map(i=>catalogue.find(p=>p.id===Number(i.id))).filter(Boolean);if(items.length!==x.items.length)return json({error:"One or more products are not recognised."},400);
-   const total=items.reduce((s,p)=>s+p.price,0),oid=id();await env.DB.prepare("INSERT INTO orders(id,user_id,items_json,total_amount,notes) VALUES(?,?,?,?,?)").bind(oid,user.id,JSON.stringify(items),total,typeof x.notes==="string"?x.notes.slice(0,500):null).run();return json({ok:true,id:oid,total},201);
+   const total=items.reduce((s,p)=>s+p.price,0),oid=id();await env.DB.prepare("INSERT INTO orders(id,user_id,items_json,total_amount,notes) VALUES(?,?,?,?,?)").bind(oid,user.id,JSON.stringify(items),total,typeof x.notes==="string"?x.notes.slice(0,1200):null).run();return json({ok:true,id:oid,total},201);
   }
 
   if(path==="/api/orders/payment-reference"&&method==="PATCH"){
