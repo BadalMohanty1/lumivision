@@ -12,11 +12,12 @@ function cookie(token, maxAge) { return `lv_session=${token}; Path=/; HttpOnly; 
 function getCookie(req,name){return (req.headers.get("Cookie")||"").split(";").map(x=>x.trim()).find(x=>x.startsWith(name+"="))?.slice(name.length+1)||"";}
 async function body(req){try{return await req.json()}catch{return null}}
 function validEmail(s){return typeof s==="string"&&s.length<=254&&/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s)}
-function sameOrigin(req){const origin=req.headers.get("Origin");return !origin||origin===new URL(req.url).origin}
+function sameOrigin(req){const origin=req.headers.get("Origin");if(origin)return origin===new URL(req.url).origin;return req.headers.get("Sec-Fetch-Site")==="same-origin"}
 async function ensureSecurity(DB){
  await DB.prepare("CREATE TABLE IF NOT EXISTS security_events (id TEXT PRIMARY KEY,event_type TEXT NOT NULL,ip_hash TEXT NOT NULL,subject_hash TEXT NOT NULL,created_at TEXT NOT NULL DEFAULT (datetime('now')))").run();
  await DB.prepare("CREATE INDEX IF NOT EXISTS security_events_ip_time ON security_events(ip_hash,event_type,created_at)").run();
  await DB.prepare("CREATE INDEX IF NOT EXISTS security_events_subject_time ON security_events(subject_hash,event_type,created_at)").run();
+ await DB.prepare("DELETE FROM security_events WHERE created_at<datetime('now','-90 days')").run();
 }
 async function securityKeys(request,subject=""){
  const ip=request.headers.get("CF-Connecting-IP")||"unknown";
@@ -98,7 +99,7 @@ async function handleRequest({request,env}) {
  if(!env.DB)return json({error:"Authentication database is not connected yet. Please finish the Cloudflare D1 setup."},503);
  const url=new URL(request.url), path=url.pathname.replace(/\/$/,""), method=request.method;
  if(!path.startsWith("/api/"))return new Response("Not found",{status:404});
- if(method!=="GET"&&!sameOrigin(request))return json({error:"Invalid request origin."},403);
+ if(method!=="GET"&&path!=="/api/payments/webhook"&&!sameOrigin(request))return json({error:"Invalid request origin."},403);
   if(path==="/api/payments/webhook"&&method==="POST"){
    const secret=env.RAZORPAY_WEBHOOK_SECRET;
    if(!secret)return json({error:"Webhook secret is not configured."},503);
