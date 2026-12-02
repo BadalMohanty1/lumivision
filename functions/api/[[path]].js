@@ -1,0 +1,82 @@
+const json = (data, status = 200) => new Response(JSON.stringify(data), {status, headers:{"content-type":"application/json; charset=utf-8","cache-control":"no-store"}});
+const enc = new TextEncoder();
+const b64 = b => btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"");
+const hex = b => [...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,"0")).join("");
+const hash = async s => hex(await crypto.subtle.digest("SHA-256", enc.encode(s)));
+const id = () => b64(crypto.getRandomValues(new Uint8Array(18)));
+async function passwordHash(password, salt) {
+ const key = await crypto.subtle.importKey("raw", enc.encode(password), "PBKDF2", false, ["deriveBits"]);
+ return b64(await crypto.subtle.deriveBits({name:"PBKDF2",salt:enc.encode(salt),iterations:210000,hash:"SHA-256"},key,256));
+}
+function cookie(token, maxAge) { return `lv_session=${token}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${maxAge}`; }
+function getCookie(req,name){return (req.headers.get("Cookie")||"").split(";").map(x=>x.trim()).find(x=>x.startsWith(name+"="))?.slice(name.length+1)||"";}
+async function body(req){try{return await req.json()}catch{return null}}
+function validEmail(s){return typeof s==="string"&&s.length<=254&&/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s)}
+function sameOrigin(req){const origin=req.headers.get("Origin");return !origin||origin===new URL(req.url).origin}
+async function auth(req,env){const token=getCookie(req,"lv_session");if(!token)return null;const th=await hash(token);const row=await env.DB.prepare("SELECT u.id,u.email,u.name,u.phone,u.role FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND s.expires_at>datetime('now')").bind(th).first();return row||null}
+async function requireAuth(req,env){const user=await auth(req,env);return user}
+export async function onRequest({request,env}) {
+ if(!env.DB)return json({error:"Authentication database is not connected yet. Please finish the Cloudflare D1 setup."},503);
+ const url=new URL(request.url), path=url.pathname.replace(/\/$/,""), method=request.method;
+ if(!path.startsWith("/api/"))return new Response("Not found",{status:404});
+ if(method!=="GET"&&!sameOrigin(request))return json({error:"Invalid request origin."},403);
+ try {
+  if(path==="/api/register"&&method==="POST"){
+   const x=await body(request);if(!x||!validEmail(x.email)||typeof x.password!=="string"||x.password.length<10||x.password.length>128||typeof x.name!=="string"||x.name.trim().length<2||x.name.length>100)return json({error:"Enter your name, a valid email and a password of at least 10 characters."},400);
+   const email=x.email.trim().toLowerCase(), salt=id(), pass=await passwordHash(x.password,salt), uid=id();
+   const role=email===(env.ADMIN_EMAIL||"").trim().toLowerCase()?"admin":"customer";
+   try{await env.DB.prepare("INSERT INTO users(id,email,name,password_hash,password_salt,role) VALUES(?,?,?,?,?,?)").bind(uid,email,x.name.trim(),pass,salt,role).run()}catch{return json({error:"An account with this email may already exist."},409)}
+   const token=id(), th=await hash(token);await env.DB.prepare("INSERT INTO sessions(token_hash,user_id,expires_at) VALUES(?,?,datetime('now','+14 days'))").bind(th,uid).run();
+   return new Response(JSON.stringify({user:{id:uid,email,name:x.name.trim(),role}}),{headers:{"content-type":"application/json","cache-control":"no-store","set-cookie":cookie(token,1209600)}});
+  }
+  if(path==="/api/login"&&method==="POST"){
+   const x=await body(request);if(!x||!validEmail(x.email)||typeof x.password!=="string")return json({error:"Enter your email and password."},400);
+   const u=await env.DB.prepare("SELECT id,email,name,phone,role,password_hash,password_salt FROM users WHERE email=?").bind(x.email.trim().toLowerCase()).first();
+   const candidate=u?await passwordHash(x.password,u.password_salt):"";
+   if(!u||candidate!==u.password_hash)return json({error:"Email or password is incorrect."},401);
+   const token=id(),th=await hash(token);await env.DB.prepare("INSERT INTO sessions(token_hash,user_id,expires_at) VALUES(?,?,datetime('now','+14 days'))").bind(th,u.id).run();
+   return new Response(JSON.stringify({user:{id:u.id,email:u.email,name:u.name,phone:u.phone,role:u.role}}),{headers:{"content-type":"application/json","cache-control":"no-store","set-cookie":cookie(token,1209600)}});
+  }
+  if(path==="/api/logout"&&method==="POST"){
+   const token=getCookie(request,"lv_session");if(token)await env.DB.prepare("DELETE FROM sessions WHERE token_hash=?").bind(await hash(token)).run();
+   return new Response(JSON.stringify({ok:true}),{headers:{"content-type":"application/json","cache-control":"no-store","set-cookie: " + cookie("",0)}});
+  }
+  const user=await requireAuth(request,env);
+  if(path==="/api/me"&&method==="GET")return json({user});
+  if(!user)return json({error:"Please sign in to continue."},401);
+  if(path==="/api/profile"&&method==="PATCH"){
+   const x=await body(request);if(!x||typeof x.name!=="string"||x.name.trim().length<2||x.name.length>100||!(x.phone===null||typeof x.phone==="string")||(x.phone&&x.phone.length>30))return json({error:"Check your name and phone number."},400);
+   await env.DB.prepare("UPDATE users SET name=?,phone=? WHERE id=?").bind(x.name.trim(),x.phone||null,user.id).run();return json({ok:true});
+  }
+  if(path==="/api/appointments"&&method==="GET"){
+   const rows=user.role==="admin"?await env.DB.prepare("SELECT a.*,u.name,u.email,u.phone FROM appointments a JOIN users u ON u.id=a.user_id ORDER BY a.created_at DESC LIMIT 200").all():await env.DB.prepare("SELECT * FROM appointments WHERE user_id=? ORDER BY created_at DESC").bind(user.id).all();return json({appointments:rows.results});
+  }
+  if(path==="/api/appointments"&&method==="POST"){
+   const x=await body(request);if(!x||typeof x.service!=="string"||x.service.length>120||!(x.preferred_date===undefined||x.preferred_date===""||/^\d{4}-\d{2}-\d{2}$/.test(x.preferred_date))||typeof (x.notes||"")!=="string"||(x.notes||"").length>1000)return json({error:"Please check the appointment details."},400);
+   const aid=id();await env.DB.prepare("INSERT INTO appointments(id,user_id,service,preferred_date,notes) VALUES(?,?,?,?,?)").bind(aid,user.id,x.service,x.preferred_date||null,x.notes||null).run();return json({ok:true,id:aid},201);
+  }
+  if(path==="/api/orders"&&method==="GET"){
+   const rows=user.role==="admin"?await env.DB.prepare("SELECT o.*,u.name,u.email,u.phone FROM orders o JOIN users u ON u.id=o.user_id ORDER BY o.created_at DESC LIMIT 200").all():await env.DB.prepare("SELECT * FROM orders WHERE user_id=? ORDER BY created_at DESC").bind(user.id).all();return json({orders:rows.results});
+  }
+  if(path==="/api/orders"&&method==="POST"){
+   const x=await body(request);if(!x||!Array.isArray(x.items)||x.items.length<1||x.items.length>30)return json({error:"Your bag is empty or too large."},400);
+   const catalogue=[{id:1,name:"Classic Rectangle",price:1299},{id:2,name:"Everyday Round",price:1499},{id:3,name:"Urban Square",price:1699},{id:4,name:"Grace Cat-Eye",price:1799},{id:5,name:"Aviator Classic",price:1999},{id:6,name:"Little Explorer",price:999}];
+   const items=x.items.map(i=>catalogue.find(p=>p.id===Number(i.id))).filter(Boolean);if(items.length!==x.items.length)return json({error:"One or more products are not recognised."},400);
+   const total=items.reduce((s,p)=>s+p.price,0),oid=id();await env.DB.prepare("INSERT INTO orders(id,user_id,items_json,total_amount,notes) VALUES(?,?,?,?,?)").bind(oid,user.id,JSON.stringify(items),total,typeof x.notes==="string"?x.notes.slice(0,500):null).run();return json({ok:true,id:oid,total},201);
+  }
+  if(path==="/api/wishlist"&&method==="GET"){const rows=await env.DB.prepare("SELECT product_id FROM wishlist WHERE user_id=? ORDER BY created_at DESC").bind(user.id).all();return json({items:rows.results.map(r=>r.product_id)});}
+  if(path==="/api/wishlist"&&method==="POST"){
+   const x=await body(request);const pid=Number(x?.product_id);if(!Number.isInteger(pid)||pid<1||pid>6)return json({error:"Unknown catalogue item."},400);await env.DB.prepare("INSERT OR IGNORE INTO wishlist(user_id,product_id) VALUES(?,?)").bind(user.id,pid).run();return json({ok:true});
+  }
+  if(path==="/api/wishlist"&&method==="DELETE"){
+   const pid=Number(url.searchParams.get("product_id"));if(!Number.isInteger(pid))return json({error:"Invalid item."},400);await env.DB.prepare("DELETE FROM wishlist WHERE user_id=? AND product_id=?").bind(user.id,pid).run();return json({ok:true});
+  }
+  if(path==="/api/admin/appointment-status"&&method==="PATCH"){
+   if(user.role!=="admin")return json({error:"Administrator access required."},403);const x=await body(request);if(!x?.id||!["requested","confirmed","completed","cancelled"].includes(x.status))return json({error:"Invalid status."},400);await env.DB.prepare("UPDATE appointments SET status=? WHERE id=?").bind(x.status,x.id).run();return json({ok:true});
+  }
+  if(path==="/api/admin/order-status"&&method==="PATCH"){
+   if(user.role!=="admin")return json({error:"Administrator access required."},403);const x=await body(request);if(!x?.id||!["enquiry","confirmed","fulfilled","cancelled"].includes(x.status))return json({error:"Invalid status."},400);await env.DB.prepare("UPDATE orders SET status=? WHERE id=?").bind(x.status,x.id).run();return json({ok:true});
+  }
+  return json({error:"Not found."},404);
+ }catch(e){return json({error:"The request could not be completed. Please try again."},500)}
+}
