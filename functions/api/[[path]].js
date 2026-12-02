@@ -39,7 +39,7 @@ export async function onRequest({request,env}) {
   }
   if(path==="/api/logout"&&method==="POST"){
    const token=getCookie(request,"lv_session");if(token)await env.DB.prepare("DELETE FROM sessions WHERE token_hash=?").bind(await hash(token)).run();
-   return new Response(JSON.stringify({ok:true}),{headers:{"content-type":"application/json","cache-control":"no-store","set-cookie: " + cookie("",0)}});
+   return new Response(JSON.stringify({ok:true}),{headers:{"content-type":"application/json","cache-control":"no-store","set-cookie": cookie("",0)}});
   }
   const user=await requireAuth(request,env);
   if(path==="/api/me"&&method==="GET")return json({user});
