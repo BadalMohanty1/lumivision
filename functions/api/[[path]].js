@@ -108,6 +108,13 @@ async function ensureProducts(DB){
  const info=await DB.prepare("PRAGMA table_info(products)").all(),cols=new Set(info.results.map(x=>x.name));
  for(const [name,sql] of [["description","ALTER TABLE products ADD COLUMN description TEXT NOT NULL DEFAULT ''"],["colour","ALTER TABLE products ADD COLUMN colour TEXT NOT NULL DEFAULT ''"],["eye_size","ALTER TABLE products ADD COLUMN eye_size TEXT NOT NULL DEFAULT ''"],["bridge_size","ALTER TABLE products ADD COLUMN bridge_size TEXT NOT NULL DEFAULT ''"],["temple_length","ALTER TABLE products ADD COLUMN temple_length TEXT NOT NULL DEFAULT ''"],["image_key","ALTER TABLE products ADD COLUMN image_key TEXT NOT NULL DEFAULT ''"],["lens_options_json","ALTER TABLE products ADD COLUMN lens_options_json TEXT NOT NULL DEFAULT '[]'"]])if(!cols.has(name))await DB.prepare(sql).run();
 }
+async function ensureInventory(DB){
+ await DB.prepare("CREATE TABLE IF NOT EXISTS optical_suppliers (id INTEGER PRIMARY KEY AUTOINCREMENT,name TEXT NOT NULL,contact_name TEXT NOT NULL DEFAULT '',phone TEXT NOT NULL DEFAULT '',email TEXT NOT NULL DEFAULT '',notes TEXT NOT NULL DEFAULT '',active INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0,1)),created_at TEXT NOT NULL DEFAULT (datetime('now')))").run();
+ await DB.prepare("CREATE TABLE IF NOT EXISTS inventory_movements (id TEXT PRIMARY KEY,product_id INTEGER NOT NULL REFERENCES products(id),supplier_id INTEGER REFERENCES optical_suppliers(id),movement_type TEXT NOT NULL CHECK(movement_type IN ('purchase','adjustment','sale','return')),quantity_change INTEGER NOT NULL CHECK(quantity_change<>0),unit_cost INTEGER NOT NULL DEFAULT 0 CHECK(unit_cost>=0),reference TEXT NOT NULL DEFAULT '',reason TEXT NOT NULL DEFAULT '',created_by TEXT NOT NULL,created_at TEXT NOT NULL DEFAULT (datetime('now')))").run();
+ await DB.prepare("CREATE INDEX IF NOT EXISTS inventory_movements_product_date ON inventory_movements(product_id,created_at DESC)").run();
+ await DB.prepare("CREATE INDEX IF NOT EXISTS inventory_movements_date ON inventory_movements(created_at DESC)").run();
+ await DB.prepare("INSERT INTO inventory_movements(id,product_id,movement_type,quantity_change,unit_cost,reference,reason,created_by) SELECT lower(hex(randomblob(16))),p.id,'adjustment',p.stock,0,'OPENING','Opening balance when movement ledger was enabled','system' FROM products p WHERE p.stock>0 AND NOT EXISTS(SELECT 1 FROM inventory_movements m WHERE m.product_id=p.id)").run();
+}
 async function auth(req,env){const token=getCookie(req,"lv_session");if(!token)return null;const th=await hash(token);const row=await env.DB.prepare("SELECT u.id,u.email,u.name,u.phone,u.role FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND s.expires_at>datetime('now')").bind(th).first();return row||null}
 async function requireAuth(req,env){const user=await auth(req,env);return user}
 async function handleRequest({request,env}) {
@@ -495,6 +502,39 @@ async function handleRequest({request,env}) {
    await env.PRODUCT_IMAGES.put(key,await file.arrayBuffer(),{httpMetadata:{contentType:file.type}});
    await env.DB.prepare("UPDATE products SET image_key=?,updated_at=datetime('now') WHERE id=?").bind(key,productId).run();
    return json({ok:true,image_url:"/api/product-image?key="+encodeURIComponent(key)});
+  }
+  if(path==="/api/admin/inventory"&&method==="GET"){
+   if(!user||user.role!=="admin")return json({error:"Administrator access required."},403);
+   await ensureProducts(env.DB);await ensureInventory(env.DB);
+   const [suppliers,movements,products]=await Promise.all([
+    env.DB.prepare("SELECT id,name,contact_name,phone,email,notes,active,created_at FROM optical_suppliers ORDER BY active DESC,name").all(),
+    env.DB.prepare("SELECT m.*,p.name AS product_name,s.name AS supplier_name,u.name AS staff_name FROM inventory_movements m JOIN products p ON p.id=m.product_id LEFT JOIN optical_suppliers s ON s.id=m.supplier_id LEFT JOIN users u ON u.id=m.created_by ORDER BY m.created_at DESC LIMIT 150").all(),
+    env.DB.prepare("SELECT id,name,category,stock,price,active FROM products ORDER BY name").all()
+   ]);
+   return json({suppliers:suppliers.results||[],movements:movements.results||[],products:products.results||[]});
+  }
+  if(path==="/api/admin/inventory/supplier"&&method==="POST"){
+   if(!user||user.role!=="admin")return json({error:"Administrator access required."},403);
+   await ensureInventory(env.DB);const x=await body(request);
+   if(!x||typeof x.name!=="string"||x.name.trim().length<2||x.name.length>120||typeof (x.contact_name||"")!=="string"||(x.contact_name||"").length>100||typeof (x.phone||"")!=="string"||(x.phone||"").length>30||typeof (x.email||"")!=="string"||(x.email||"").length>160||typeof (x.notes||"")!=="string"||(x.notes||"").length>500)return json({error:"Enter valid supplier details."},400);
+   const r=await env.DB.prepare("INSERT INTO optical_suppliers(name,contact_name,phone,email,notes) VALUES(?,?,?,?,?)").bind(x.name.trim(),(x.contact_name||"").trim(),(x.phone||"").trim(),(x.email||"").trim(),(x.notes||"").trim()).run();
+   return json({ok:true,supplier_id:r.meta.last_row_id},201);
+  }
+  if(path==="/api/admin/inventory/movement"&&method==="POST"){
+   if(!user||user.role!=="admin")return json({error:"Administrator access required."},403);
+   await ensureProducts(env.DB);await ensureInventory(env.DB);const x=await body(request);
+   const types=["purchase","adjustment","sale","return"],change=Number(x?.quantity_change),cost=Number(x?.unit_cost||0),pid=Number(x?.product_id),sid=x?.supplier_id?Number(x.supplier_id):null;
+   if(!x||!Number.isInteger(pid)||pid<1||!types.includes(x.movement_type)||!Number.isInteger(change)||change===0||Math.abs(change)>100000||!Number.isInteger(cost)||cost<0||cost>1000000||typeof (x.reference||"")!=="string"||(x.reference||"").length>100||typeof (x.reason||"")!=="string"||(x.reason||"").trim().length<2||(x.reason||"").length>240)return json({error:"Enter a product, movement type, non-zero quantity change and reason."},400);
+   if((x.movement_type==="purchase"||x.movement_type==="return")&&change<1||x.movement_type==="sale"&&change>-1)return json({error:"Purchase and return quantities must be positive; sale quantities must be negative."},400);
+   const product=await env.DB.prepare("SELECT id,stock FROM products WHERE id=?").bind(pid).first();if(!product)return json({error:"Product not found."},404);
+   if(sid){const supplier=await env.DB.prepare("SELECT id FROM optical_suppliers WHERE id=? AND active=1").bind(sid).first();if(!supplier)return json({error:"Supplier not found."},404)}
+   const result=await env.DB.batch([
+    env.DB.prepare("UPDATE products SET stock=stock+?,updated_at=datetime('now') WHERE id=? AND stock+?>=0").bind(change,pid,change),
+    env.DB.prepare("INSERT INTO inventory_movements(id,product_id,supplier_id,movement_type,quantity_change,unit_cost,reference,reason,created_by) SELECT ?,?,?,?,?,?,?,?,? WHERE changes()=1").bind(id(),pid,sid,x.movement_type,change,cost,(x.reference||"").trim(),x.reason.trim(),user.id)
+   ]);
+   if(!result[0]?.meta?.changes)return json({error:"Stock update rejected. Check available stock and try again."},409);
+   if(!result[1]?.meta?.changes)return json({error:"Stock updated but movement log was not recorded. Contact support before further adjustments."},500);
+   return json({ok:true,stock:Number(product.stock)+change});
   }
   if(path==="/api/admin/products"&&method==="GET"){
    if(user.role!=="admin")return json({error:"Administrator access required."},403);
