@@ -13,6 +13,10 @@ function getCookie(req,name){return (req.headers.get("Cookie")||"").split(";").m
 async function body(req){try{return await req.json()}catch{return null}}
 function validEmail(s){return typeof s==="string"&&s.length<=254&&/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s)}
 function sameOrigin(req){const origin=req.headers.get("Origin");return !origin||origin===new URL(req.url).origin}
+async function ensureAppointmentTime(DB){
+ const info=await DB.prepare("PRAGMA table_info(appointments)").all();
+ if(!info.results.some(c=>c.name==="preferred_time"))await DB.prepare("ALTER TABLE appointments ADD COLUMN preferred_time TEXT").run();
+}
 async function ensureProducts(DB){
  await DB.prepare("CREATE TABLE IF NOT EXISTS products (id INTEGER PRIMARY KEY AUTOINCREMENT,name TEXT NOT NULL,category TEXT NOT NULL,shape TEXT NOT NULL,material TEXT NOT NULL DEFAULT '',price INTEGER NOT NULL CHECK(price>=0),tag TEXT NOT NULL DEFAULT 'New',style TEXT NOT NULL DEFAULT 'rect',stock INTEGER NOT NULL DEFAULT 0 CHECK(stock>=0),active INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0,1)),created_at TEXT NOT NULL DEFAULT (datetime('now')),updated_at TEXT NOT NULL DEFAULT (datetime('now')))").run();
  const seeds=[[1,"Classic Rectangle","men","rectangle","TR90 · Lightweight",1299,"Bestseller","rect",0],[2,"Everyday Round","women","round","Metal · Minimal",1499,"New style","round",0],[3,"Urban Square","men","square","Acetate · Bold",1699,"Popular","square",0],[4,"Grace Cat-Eye","women","cat-eye","Acetate · Elegant",1799,"Trending","cat",0],[5,"Aviator Classic","sunglasses","aviator","Metal · UV lens option",1999,"Sun collection","aviator",0],[6,"Little Explorer","kids","rectangle","Flexible frame",999,"Kids","kids",0]];
@@ -225,11 +229,14 @@ export async function onRequest({request,env}) {
    await env.DB.prepare("UPDATE users SET name=?,phone=? WHERE id=?").bind(x.name.trim(),x.phone||null,user.id).run();return json({ok:true});
   }
   if(path==="/api/appointments"&&method==="GET"){
+   await ensureAppointmentTime(env.DB);
    const rows=user.role==="admin"?await env.DB.prepare("SELECT a.*,u.name,u.email,u.phone FROM appointments a JOIN users u ON u.id=a.user_id ORDER BY a.created_at DESC LIMIT 200").all():await env.DB.prepare("SELECT * FROM appointments WHERE user_id=? ORDER BY created_at DESC").bind(user.id).all();return json({appointments:rows.results});
   }
   if(path==="/api/appointments"&&method==="POST"){
-   const x=await body(request);if(!x||typeof x.service!=="string"||x.service.length>120||!(x.preferred_date===undefined||x.preferred_date===""||/^\d{4}-\d{2}-\d{2}$/.test(x.preferred_date))||typeof (x.notes||"")!=="string"||(x.notes||"").length>1000)return json({error:"Please check the appointment details."},400);
-   const aid=id();await env.DB.prepare("INSERT INTO appointments(id,user_id,service,preferred_date,notes) VALUES(?,?,?,?,?)").bind(aid,user.id,x.service,x.preferred_date||null,x.notes||null).run();return json({ok:true,id:aid},201);
+   await ensureAppointmentTime(env.DB);
+   const x=await body(request),dateOk=typeof x?.preferred_date==="string"&&/^\d{4}-\d{2}-\d{2}$/.test(x.preferred_date)&&x.preferred_date>=new Date().toISOString().slice(0,10),timeOk=typeof x?.preferred_time==="string"&&/^(09|10|11|12|13|14|15|16):[0-5][0-9]$/.test(x.preferred_time);
+   if(!x||typeof x.service!=="string"||!x.service.trim()||x.service.length>120||!dateOk||!timeOk||typeof (x.notes||"")!=="string"||(x.notes||"").length>1000)return json({error:"Choose a service, a valid future date and a preferred time."},400);
+   const aid=id();await env.DB.prepare("INSERT INTO appointments(id,user_id,service,preferred_date,preferred_time,notes) VALUES(?,?,?,?,?,?)").bind(aid,user.id,x.service.trim(),x.preferred_date,x.preferred_time,x.notes||null).run();return json({ok:true,id:aid,status:"requested"},201);
   }
   if(path==="/api/orders"&&method==="GET"){
    const rows=user.role==="admin"?await env.DB.prepare("SELECT o.*,u.name,u.email,u.phone FROM orders o JOIN users u ON u.id=o.user_id ORDER BY o.created_at DESC LIMIT 200").all():await env.DB.prepare("SELECT * FROM orders WHERE user_id=? ORDER BY created_at DESC").bind(user.id).all();return json({orders:rows.results});
