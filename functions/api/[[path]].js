@@ -250,7 +250,7 @@ async function handleRequest({request,env}) {
   if(path==="/api/admin/loyalty"&&method==="GET"){
    if(!user||user.role!=="admin")return json({error:"Administrator access required."},403);await ensureLoyalty(env.DB);
    const q=(url.searchParams.get("q")||"").trim().slice(0,100),like="%"+q+"%";
-   const rows=await env.DB.prepare("SELECT u.id,u.name,u.email,u.phone,COALESCE(SUM(t.points),0) AS points,COALESCE(SUM(CASE WHEN t.points>0 THEN t.points ELSE 0 END),0) AS earned,COALESCE(SUM(CASE WHEN t.points<0 THEN -t.points ELSE 0 END),0) AS redeemed FROM users u LEFT JOIN loyalty_transactions t ON t.customer_user_id=u.id WHERE u.role='customer' AND (?='' OR u.name LIKE ? OR u.email LIKE ? OR COALESCE(u.phone,'') LIKE ?) GROUP BY u.id ORDER BY points DESC,u.name LIMIT 100").bind(q,like,like,like).all();
+   const rows=await env.DB.prepare("SELECT u.id,u.name,u.email,u.phone,COALESCE(m.status,'not_enrolled') AS membership_status,COALESCE(SUM(t.points),0) AS points,COALESCE(SUM(CASE WHEN t.points>0 THEN t.points ELSE 0 END),0) AS earned,COALESCE(SUM(CASE WHEN t.points<0 THEN -t.points ELSE 0 END),0) AS redeemed FROM users u LEFT JOIN loyalty_transactions t ON t.customer_user_id=u.id LEFT JOIN loyalty_memberships m ON m.customer_user_id=u.id WHERE u.role='customer' AND (?='' OR u.name LIKE ? OR u.email LIKE ? OR COALESCE(u.phone,'') LIKE ?) GROUP BY u.id ORDER BY points DESC,u.name LIMIT 100").bind(q,like,like,like).all();
    return json({customers:(rows.results||[]).map(r=>({...r,tier:loyaltyTier(Number(r.points||0))}))});
   }
   if(path==="/api/admin/loyalty/adjust"&&method==="POST"){
