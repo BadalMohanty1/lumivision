@@ -13,6 +13,11 @@ function getCookie(req,name){return (req.headers.get("Cookie")||"").split(";").m
 async function body(req){try{return await req.json()}catch{return null}}
 function validEmail(s){return typeof s==="string"&&s.length<=254&&/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s)}
 function sameOrigin(req){const origin=req.headers.get("Origin");return !origin||origin===new URL(req.url).origin}
+async function ensureProducts(DB){
+ await DB.prepare("CREATE TABLE IF NOT EXISTS products (id INTEGER PRIMARY KEY AUTOINCREMENT,name TEXT NOT NULL,category TEXT NOT NULL,shape TEXT NOT NULL,material TEXT NOT NULL DEFAULT '',price INTEGER NOT NULL CHECK(price>=0),tag TEXT NOT NULL DEFAULT 'New',style TEXT NOT NULL DEFAULT 'rect',stock INTEGER NOT NULL DEFAULT 0 CHECK(stock>=0),active INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0,1)),created_at TEXT NOT NULL DEFAULT (datetime('now')),updated_at TEXT NOT NULL DEFAULT (datetime('now')))").run();
+ const seeds=[[1,"Classic Rectangle","men","rectangle","TR90 · Lightweight",1299,"Bestseller","rect",0],[2,"Everyday Round","women","round","Metal · Minimal",1499,"New style","round",0],[3,"Urban Square","men","square","Acetate · Bold",1699,"Popular","square",0],[4,"Grace Cat-Eye","women","cat-eye","Acetate · Elegant",1799,"Trending","cat",0],[5,"Aviator Classic","sunglasses","aviator","Metal · UV lens option",1999,"Sun collection","aviator",0],[6,"Little Explorer","kids","rectangle","Flexible frame",999,"Kids","kids",0]];
+ for(const p of seeds) await DB.prepare("INSERT OR IGNORE INTO products(id,name,category,shape,material,price,tag,style,stock) VALUES(?,?,?,?,?,?,?,?,?)").bind(...p).run();
+}
 async function auth(req,env){const token=getCookie(req,"lv_session");if(!token)return null;const th=await hash(token);const row=await env.DB.prepare("SELECT u.id,u.email,u.name,u.phone,u.role FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND s.expires_at>datetime('now')").bind(th).first();return row||null}
 async function requireAuth(req,env){const user=await auth(req,env);return user}
 export async function onRequest({request,env}) {
@@ -65,6 +70,11 @@ export async function onRequest({request,env}) {
    await env.DB.prepare("DELETE FROM sessions WHERE user_id=?").bind(r.user_id).run();
    return json({ok:true,message:"Password updated. Please sign in with your new password."});
   }
+ if(path==="/api/products"&&method==="GET"){
+  await ensureProducts(env.DB);
+  const rows=await env.DB.prepare("SELECT id,name,category,shape,material,price,tag,style,stock,active FROM products WHERE active=1 ORDER BY id").all();
+  return json({products:rows.results});
+ }
  if(path==="/api/health"&&method==="GET"){
   try{
    const tables=await env.DB.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name IN ('users','sessions','appointments','orders','wishlist') ORDER BY name").all();
@@ -105,6 +115,38 @@ export async function onRequest({request,env}) {
   }
   const user=await requireAuth(request,env);
   if(path==="/api/me"&&method==="GET")return json({user});
+  if(path==="/api/admin/products"&&method==="GET"){
+   if(user.role!=="admin")return json({error:"Administrator access required."},403);
+   await ensureProducts(env.DB);
+   const rows=await env.DB.prepare("SELECT id,name,category,shape,material,price,tag,style,stock,active FROM products ORDER BY active DESC,name").all();
+   return json({products:rows.results});
+  }
+  if(path==="/api/admin/products"&&method==="POST"){
+   if(user.role!=="admin")return json({error:"Administrator access required."},403);
+   const x=await body(request);
+   if(!x||typeof x.name!=="string"||x.name.trim().length<2||x.name.length>100||!["men","women","kids","sunglasses","accessories"].includes(x.category)||!["rectangle","round","square","cat-eye","aviator","other"].includes(x.shape)||typeof x.material!=="string"||x.material.length>120||!Number.isInteger(x.price)||x.price<0||x.price>1000000||!Number.isInteger(x.stock)||x.stock<0||x.stock>100000||typeof x.tag!=="string"||x.tag.length>40||!["rect","round","square","cat","aviator","kids"].includes(x.style))return json({error:"Check product name, category, shape, material, price and stock."},400);
+   await ensureProducts(env.DB);
+   const result=await env.DB.prepare("INSERT INTO products(name,category,shape,material,price,tag,style,stock) VALUES(?,?,?,?,?,?,?,?)").bind(x.name.trim(),x.category,x.shape,x.material.trim(),x.price,x.tag.trim()||"New",x.style,x.stock).run();
+   return json({ok:true,id:result.meta.last_row_id},201);
+  }
+  if(path==="/api/admin/products"&&method==="PATCH"){
+   if(user.role!=="admin")return json({error:"Administrator access required."},403);
+   const x=await body(request);
+   if(!x||!Number.isInteger(Number(x.id))||Number(x.id)<1||typeof x.name!=="string"||x.name.trim().length<2||x.name.length>100||!["men","women","kids","sunglasses","accessories"].includes(x.category)||!["rectangle","round","square","cat-eye","aviator","other"].includes(x.shape)||typeof x.material!=="string"||x.material.length>120||!Number.isInteger(x.price)||x.price<0||x.price>1000000||!Number.isInteger(x.stock)||x.stock<0||x.stock>100000||typeof x.tag!=="string"||x.tag.length>40||!["rect","round","square","cat","aviator","kids"].includes(x.style)||![0,1].includes(Number(x.active)))return json({error:"Check all product details."},400);
+   await ensureProducts(env.DB);
+   const result=await env.DB.prepare("UPDATE products SET name=?,category=?,shape=?,material=?,price=?,tag=?,style=?,stock=?,active=?,updated_at=datetime('now') WHERE id=?").bind(x.name.trim(),x.category,x.shape,x.material.trim(),x.price,x.tag.trim()||"New",x.style,x.stock,Number(x.active),Number(x.id)).run();
+   if(!result.meta.changes)return json({error:"Product not found."},404);
+   return json({ok:true});
+  }
+  if(path==="/api/admin/products"&&method==="DELETE"){
+   if(user.role!=="admin")return json({error:"Administrator access required."},403);
+   const x=await body(request);if(!x||!Number.isInteger(Number(x.id))||Number(x.id)<1)return json({error:"Invalid product."},400);
+   await ensureProducts(env.DB);
+   const result=await env.DB.prepare("UPDATE products SET active=0,updated_at=datetime('now') WHERE id=?").bind(Number(x.id)).run();
+   if(!result.meta.changes)return json({error:"Product not found."},404);
+   return json({ok:true});
+  }
+
   if(!user)return json({error:"Please sign in to continue."},401);
   if(path==="/api/payments/create"&&method==="POST"){
    if(!env.RAZORPAY_KEY_ID||!env.RAZORPAY_KEY_SECRET)return json({error:"Razorpay is not configured on the server."},503);
@@ -171,9 +213,16 @@ export async function onRequest({request,env}) {
   }
   if(path==="/api/orders"&&method==="POST"){
    const x=await body(request);if(!x||!Array.isArray(x.items)||x.items.length<1||x.items.length>30)return json({error:"Your bag is empty or too large."},400);
-   const catalogue=[{id:1,name:"Classic Rectangle",price:1299},{id:2,name:"Everyday Round",price:1499},{id:3,name:"Urban Square",price:1699},{id:4,name:"Grace Cat-Eye",price:1799},{id:5,name:"Aviator Classic",price:1999},{id:6,name:"Little Explorer",price:999}];
-   const items=x.items.map(i=>catalogue.find(p=>p.id===Number(i.id))).filter(Boolean);if(items.length!==x.items.length)return json({error:"One or more products are not recognised."},400);
-   const total=items.reduce((s,p)=>s+p.price,0),oid=id();await env.DB.prepare("INSERT INTO orders(id,user_id,items_json,total_amount,notes) VALUES(?,?,?,?,?)").bind(oid,user.id,JSON.stringify(items),total,typeof x.notes==="string"?x.notes.slice(0,1200):null).run();return json({ok:true,id:oid,total},201);
+   await ensureProducts(env.DB);
+   const ids=[...new Set(x.items.map(i=>Number(i.id)))];
+   if(ids.some(i=>!Number.isInteger(i)||i<1))return json({error:"One or more products are not recognised."},400);
+   const placeholders=ids.map(()=>"?").join(",");
+   const rows=await env.DB.prepare("SELECT id,name,category,shape,material,price,tag,style,stock FROM products WHERE active=1 AND id IN ("+placeholders+")").bind(...ids).all();
+   const catalogue=new Map(rows.results.map(p=>[p.id,p]));
+   const counts=new Map();for(const item of x.items){const pid=Number(item.id);counts.set(pid,(counts.get(pid)||0)+1);}
+   for(const [pid,count] of counts){const product=catalogue.get(pid);if(!product)return json({error:"A selected product is no longer available."},409);if(product.stock<count)return json({error:"Insufficient stock for "+product.name+". Please contact LUMIVISION."},409);}
+   const items=x.items.map(i=>{const p=catalogue.get(Number(i.id));return {id:p.id,name:p.name,price:p.price,category:p.category,shape:p.shape,material:p.material}});
+   const total=items.reduce((sum,p)=>sum+p.price,0),oid=id();await env.DB.prepare("INSERT INTO orders(id,user_id,items_json,total_amount,notes) VALUES(?,?,?,?,?)").bind(oid,user.id,JSON.stringify(items),total,typeof x.notes==="string"?x.notes.slice(0,1200):null).run();return json({ok:true,id:oid,total},201);
   }
 
   if(path==="/api/orders/payment-reference"&&method==="PATCH"){
@@ -186,7 +235,7 @@ export async function onRequest({request,env}) {
   }
   if(path==="/api/wishlist"&&method==="GET"){const rows=await env.DB.prepare("SELECT product_id FROM wishlist WHERE user_id=? ORDER BY created_at DESC").bind(user.id).all();return json({items:rows.results.map(r=>r.product_id)});}
   if(path==="/api/wishlist"&&method==="POST"){
-   const x=await body(request);const pid=Number(x?.product_id);if(!Number.isInteger(pid)||pid<1||pid>6)return json({error:"Unknown catalogue item."},400);await env.DB.prepare("INSERT OR IGNORE INTO wishlist(user_id,product_id) VALUES(?,?)").bind(user.id,pid).run();return json({ok:true});
+   const x=await body(request);const pid=Number(x?.product_id);if(!Number.isInteger(pid)||pid<1)return json({error:"Unknown catalogue item."},400);await env.DB.prepare("INSERT OR IGNORE INTO wishlist(user_id,product_id) VALUES(?,?)").bind(user.id,pid).run();return json({ok:true});
   }
   if(path==="/api/wishlist"&&method==="DELETE"){
    const pid=Number(url.searchParams.get("product_id"));if(!Number.isInteger(pid))return json({error:"Invalid item."},400);await env.DB.prepare("DELETE FROM wishlist WHERE user_id=? AND product_id=?").bind(user.id,pid).run();return json({ok:true});
