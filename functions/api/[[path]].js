@@ -223,7 +223,7 @@ export async function onRequest({request,env}) {
    await ensurePhase7(env.DB);
    if(method==="POST"){
     const x=await body(request),email=String(x?.email||"").trim().toLowerCase(),type=String(x?.consent_type||"").trim(),status=x?.status;
-    if(!validEmail(email)||!["clinical_records","appointment_communications","data_processing"].includes(type)||!["granted","declined","revoked"].includes(status)||typeof (x.notes||"")!=="string"||(x.notes||"").length>500)return json({error:"Check patient email, consent type, status and notes."},400);
+    if(!validEmail(email)||!["clinical_records","appointment_communications","data_processing","whatsapp_notifications"].includes(type)||!["granted","declined","revoked"].includes(status)||typeof (x.notes||"")!=="string"||(x.notes||"").length>500)return json({error:"Check patient email, consent type, status and notes."},400);
     const patient=await env.DB.prepare("SELECT id FROM users WHERE email=? AND role='customer'").bind(email).first();if(!patient)return json({error:"Patient account not found."},404);
     await env.DB.prepare("INSERT INTO patient_consents(patient_user_id,consent_type,status,notes,recorded_by,updated_at) VALUES(?,?,?,?,?,datetime('now')) ON CONFLICT(patient_user_id,consent_type) DO UPDATE SET status=excluded.status,notes=excluded.notes,recorded_by=excluded.recorded_by,updated_at=datetime('now')").bind(patient.id,type,status,(x.notes||"").trim(),user.id).run();
     await logPatientAudit(env.DB,user.id,"patient_consent_"+status,patient.id,type);
@@ -287,7 +287,7 @@ export async function onRequest({request,env}) {
    }
    const phoneId=env.WHATSAPP_PHONE_NUMBER_ID,token=env.WHATSAPP_ACCESS_TOKEN;
    if(!phoneId||!token)return json({error:"WhatsApp is not configured. Add WHATSAPP_PHONE_NUMBER_ID and WHATSAPP_ACCESS_TOKEN in Cloudflare secrets/variables."},503);
-   const version=String(env.WHATSAPP_GRAPH_VERSION||"v23.0").replace(/[^a-zA-Z0-9.]/g,"");
+   const version=String(env.WHATSAPP_GRAPH_VERSION||"v26.0").replace(/[^a-zA-Z0-9.]/g,"");
    const payload={messaging_product:"whatsapp",to,type:"template",template:{name:template,language:{code:"en"},components:[{type:"body",parameters:parameters.map(p=>({type:"text",text:p.text}))}]}};
    let response,data;try{response=await fetch("https://graph.facebook.com/"+version+"/"+encodeURIComponent(phoneId)+"/messages",{method:"POST",headers:{Authorization:"Bearer "+token,"Content-Type":"application/json"},body:JSON.stringify(payload)});data=await response.json()}catch(e){data={error:{message:"WhatsApp provider request failed."}};response={ok:false,status:0};}
    const status=response.ok?"sent":"failed",providerId=data.messages?.[0]?.id||null,error=response.ok?null:String(data.error?.message||"WhatsApp rejected the message.").slice(0,300),notificationId=id();
