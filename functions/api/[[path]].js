@@ -17,6 +17,8 @@ async function ensureProducts(DB){
  await DB.prepare("CREATE TABLE IF NOT EXISTS products (id INTEGER PRIMARY KEY AUTOINCREMENT,name TEXT NOT NULL,category TEXT NOT NULL,shape TEXT NOT NULL,material TEXT NOT NULL DEFAULT '',price INTEGER NOT NULL CHECK(price>=0),tag TEXT NOT NULL DEFAULT 'New',style TEXT NOT NULL DEFAULT 'rect',stock INTEGER NOT NULL DEFAULT 0 CHECK(stock>=0),active INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0,1)),created_at TEXT NOT NULL DEFAULT (datetime('now')),updated_at TEXT NOT NULL DEFAULT (datetime('now')))").run();
  const seeds=[[1,"Classic Rectangle","men","rectangle","TR90 · Lightweight",1299,"Bestseller","rect",0],[2,"Everyday Round","women","round","Metal · Minimal",1499,"New style","round",0],[3,"Urban Square","men","square","Acetate · Bold",1699,"Popular","square",0],[4,"Grace Cat-Eye","women","cat-eye","Acetate · Elegant",1799,"Trending","cat",0],[5,"Aviator Classic","sunglasses","aviator","Metal · UV lens option",1999,"Sun collection","aviator",0],[6,"Little Explorer","kids","rectangle","Flexible frame",999,"Kids","kids",0]];
  for(const p of seeds) await DB.prepare("INSERT OR IGNORE INTO products(id,name,category,shape,material,price,tag,style,stock) VALUES(?,?,?,?,?,?,?,?,?)").bind(...p).run();
+ const info=await DB.prepare("PRAGMA table_info(products)").all(),cols=new Set(info.results.map(x=>x.name));
+ for(const [name,sql] of [["description","ALTER TABLE products ADD COLUMN description TEXT NOT NULL DEFAULT ''"],["colour","ALTER TABLE products ADD COLUMN colour TEXT NOT NULL DEFAULT ''"],["eye_size","ALTER TABLE products ADD COLUMN eye_size TEXT NOT NULL DEFAULT ''"],["bridge_size","ALTER TABLE products ADD COLUMN bridge_size TEXT NOT NULL DEFAULT ''"],["temple_length","ALTER TABLE products ADD COLUMN temple_length TEXT NOT NULL DEFAULT ''"],["image_key","ALTER TABLE products ADD COLUMN image_key TEXT NOT NULL DEFAULT ''"],["lens_options_json","ALTER TABLE products ADD COLUMN lens_options_json TEXT NOT NULL DEFAULT '[]'"]])if(!cols.has(name))await DB.prepare(sql).run();
 }
 async function auth(req,env){const token=getCookie(req,"lv_session");if(!token)return null;const th=await hash(token);const row=await env.DB.prepare("SELECT u.id,u.email,u.name,u.phone,u.role FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND s.expires_at>datetime('now')").bind(th).first();return row||null}
 async function requireAuth(req,env){const user=await auth(req,env);return user}
@@ -70,10 +72,17 @@ export async function onRequest({request,env}) {
    await env.DB.prepare("DELETE FROM sessions WHERE user_id=?").bind(r.user_id).run();
    return json({ok:true,message:"Password updated. Please sign in with your new password."});
   }
+ if(path==="/api/product-image"&&method==="GET"){
+  if(!env.PRODUCT_IMAGES)return json({error:"Product image storage is not configured."},503);
+  const key=url.searchParams.get("key")||"";
+  if(!/^[a-zA-Z0-9/_-]+\\.(jpg|jpeg|png|webp)$/i.test(key)||key.includes(".."))return json({error:"Invalid image key."},400);
+  const obj=await env.PRODUCT_IMAGES.get(key);if(!obj)return new Response("Not found",{status:404});
+  return new Response(obj.body,{headers:{"content-type":obj.httpMetadata?.contentType||"application/octet-stream","cache-control":"public, max-age=86400","x-content-type-options":"nosniff"}});
+ }
  if(path==="/api/products"&&method==="GET"){
   await ensureProducts(env.DB);
-  const rows=await env.DB.prepare("SELECT id,name,category,shape,material,price,tag,style,stock,active FROM products WHERE active=1 ORDER BY id").all();
-  return json({products:rows.results});
+  const rows=await env.DB.prepare("SELECT id,name,category,shape,material,price,tag,style,stock,active,description,colour,eye_size,bridge_size,temple_length,image_key,lens_options_json FROM products WHERE active=1 ORDER BY id").all();
+  return json({products:rows.results.map(p=>({...p,image_url:p.image_key?"/api/product-image?key="+encodeURIComponent(p.image_key):null,lens_options:(()=>{try{return JSON.parse(p.lens_options_json||"[]")}catch{return []}})()}))});
  }
  if(path==="/api/health"&&method==="GET"){
   try{
@@ -115,26 +124,40 @@ export async function onRequest({request,env}) {
   }
   const user=await requireAuth(request,env);
   if(path==="/api/me"&&method==="GET")return json({user});
+  if(path==="/api/admin/product-image"&&method==="POST"){
+   if(user.role!=="admin")return json({error:"Administrator access required."},403);
+   if(!env.PRODUCT_IMAGES)return json({error:"Connect a Cloudflare R2 bucket using the PRODUCT_IMAGES binding first."},503);
+   const form=await request.formData(),file=form.get("file"),productId=Number(form.get("product_id"));
+   if(!file||typeof file.arrayBuffer!=="function"||!Number.isInteger(productId)||productId<1)return json({error:"Choose a product and an image."},400);
+   if(file.size<1||file.size>5*1024*1024)return json({error:"Image must be 5 MB or smaller."},400);
+   const types={"image/jpeg":"jpg","image/png":"png","image/webp":"webp"};
+   if(!types[file.type])return json({error:"Use JPG, PNG or WebP image files."},400);
+   await ensureProducts(env.DB);const product=await env.DB.prepare("SELECT id FROM products WHERE id=?").bind(productId).first();if(!product)return json({error:"Product not found."},404);
+   const key="products/"+productId+"/"+id()+"."+types[file.type];
+   await env.PRODUCT_IMAGES.put(key,await file.arrayBuffer(),{httpMetadata:{contentType:file.type}});
+   await env.DB.prepare("UPDATE products SET image_key=?,updated_at=datetime('now') WHERE id=?").bind(key,productId).run();
+   return json({ok:true,image_url:"/api/product-image?key="+encodeURIComponent(key)});
+  }
   if(path==="/api/admin/products"&&method==="GET"){
    if(user.role!=="admin")return json({error:"Administrator access required."},403);
    await ensureProducts(env.DB);
-   const rows=await env.DB.prepare("SELECT id,name,category,shape,material,price,tag,style,stock,active FROM products ORDER BY active DESC,name").all();
-   return json({products:rows.results});
+   const rows=await env.DB.prepare("SELECT id,name,category,shape,material,price,tag,style,stock,active,description,colour,eye_size,bridge_size,temple_length,image_key,lens_options_json FROM products ORDER BY active DESC,name").all();
+   return json({products:rows.results.map(p=>({...p,image_url:p.image_key?"/api/product-image?key="+encodeURIComponent(p.image_key):null,lens_options:(()=>{try{return JSON.parse(p.lens_options_json||"[]")}catch{return []}})()}))});
   }
   if(path==="/api/admin/products"&&method==="POST"){
    if(user.role!=="admin")return json({error:"Administrator access required."},403);
    const x=await body(request);
-   if(!x||typeof x.name!=="string"||x.name.trim().length<2||x.name.length>100||!["men","women","kids","sunglasses","accessories"].includes(x.category)||!["rectangle","round","square","cat-eye","aviator","other"].includes(x.shape)||typeof x.material!=="string"||x.material.length>120||!Number.isInteger(x.price)||x.price<0||x.price>1000000||!Number.isInteger(x.stock)||x.stock<0||x.stock>100000||typeof x.tag!=="string"||x.tag.length>40||!["rect","round","square","cat","aviator","kids"].includes(x.style))return json({error:"Check product name, category, shape, material, price and stock."},400);
+   if(!x||typeof x.name!=="string"||x.name.trim().length<2||x.name.length>100||!["men","women","kids","sunglasses","accessories"].includes(x.category)||!["rectangle","round","square","cat-eye","aviator","other"].includes(x.shape)||typeof x.material!=="string"||x.material.length>120||!Number.isInteger(x.price)||x.price<0||x.price>1000000||!Number.isInteger(x.stock)||x.stock<0||x.stock>100000||typeof x.tag!=="string"||x.tag.length>40||!["rect","round","square","cat","aviator","kids"].includes(x.style)||typeof (x.description||"")!=="string"||(x.description||"").length>1200||typeof (x.colour||"")!=="string"||(x.colour||"").length>160||typeof (x.eye_size||"")!=="string"||typeof (x.bridge_size||"")!=="string"||typeof (x.temple_length||"")!=="string"||!Array.isArray(x.lens_options||[])||(x.lens_options||[]).length>12||(x.lens_options||[]).some(v=>typeof v!=="string"||v.length>80))return json({error:"Check product details, dimensions and lens options."},400);
    await ensureProducts(env.DB);
-   const result=await env.DB.prepare("INSERT INTO products(name,category,shape,material,price,tag,style,stock) VALUES(?,?,?,?,?,?,?,?)").bind(x.name.trim(),x.category,x.shape,x.material.trim(),x.price,x.tag.trim()||"New",x.style,x.stock).run();
+   const result=await env.DB.prepare("INSERT INTO products(name,category,shape,material,price,tag,style,stock,description,colour,eye_size,bridge_size,temple_length,lens_options_json) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)").bind(x.name.trim(),x.category,x.shape,x.material.trim(),x.price,x.tag.trim()||"New",x.style,x.stock,(x.description||"").trim(),(x.colour||"").trim(),(x.eye_size||"").trim(),(x.bridge_size||"").trim(),(x.temple_length||"").trim(),JSON.stringify(x.lens_options||[])).run();
    return json({ok:true,id:result.meta.last_row_id},201);
   }
   if(path==="/api/admin/products"&&method==="PATCH"){
    if(user.role!=="admin")return json({error:"Administrator access required."},403);
    const x=await body(request);
-   if(!x||!Number.isInteger(Number(x.id))||Number(x.id)<1||typeof x.name!=="string"||x.name.trim().length<2||x.name.length>100||!["men","women","kids","sunglasses","accessories"].includes(x.category)||!["rectangle","round","square","cat-eye","aviator","other"].includes(x.shape)||typeof x.material!=="string"||x.material.length>120||!Number.isInteger(x.price)||x.price<0||x.price>1000000||!Number.isInteger(x.stock)||x.stock<0||x.stock>100000||typeof x.tag!=="string"||x.tag.length>40||!["rect","round","square","cat","aviator","kids"].includes(x.style)||![0,1].includes(Number(x.active)))return json({error:"Check all product details."},400);
+   if(!x||!Number.isInteger(Number(x.id))||Number(x.id)<1||typeof x.name!=="string"||x.name.trim().length<2||x.name.length>100||!["men","women","kids","sunglasses","accessories"].includes(x.category)||!["rectangle","round","square","cat-eye","aviator","other"].includes(x.shape)||typeof x.material!=="string"||x.material.length>120||!Number.isInteger(x.price)||x.price<0||x.price>1000000||!Number.isInteger(x.stock)||x.stock<0||x.stock>100000||typeof x.tag!=="string"||x.tag.length>40||!["rect","round","square","cat","aviator","kids"].includes(x.style)||![0,1].includes(Number(x.active))||typeof (x.description||"")!=="string"||(x.description||"").length>1200||typeof (x.colour||"")!=="string"||(x.colour||"").length>160||typeof (x.eye_size||"")!=="string"||typeof (x.bridge_size||"")!=="string"||typeof (x.temple_length||"")!=="string"||!Array.isArray(x.lens_options||[])||(x.lens_options||[]).length>12||(x.lens_options||[]).some(v=>typeof v!=="string"||v.length>80))return json({error:"Check all product details, dimensions and lens options."},400);
    await ensureProducts(env.DB);
-   const result=await env.DB.prepare("UPDATE products SET name=?,category=?,shape=?,material=?,price=?,tag=?,style=?,stock=?,active=?,updated_at=datetime('now') WHERE id=?").bind(x.name.trim(),x.category,x.shape,x.material.trim(),x.price,x.tag.trim()||"New",x.style,x.stock,Number(x.active),Number(x.id)).run();
+   const result=await env.DB.prepare("UPDATE products SET name=?,category=?,shape=?,material=?,price=?,tag=?,style=?,stock=?,active=?,description=?,colour=?,eye_size=?,bridge_size=?,temple_length=?,lens_options_json=?,updated_at=datetime('now') WHERE id=?").bind(x.name.trim(),x.category,x.shape,x.material.trim(),x.price,x.tag.trim()||"New",x.style,x.stock,Number(x.active),(x.description||"").trim(),(x.colour||"").trim(),(x.eye_size||"").trim(),(x.bridge_size||"").trim(),(x.temple_length||"").trim(),JSON.stringify(x.lens_options||[]),Number(x.id)).run();
    if(!result.meta.changes)return json({error:"Product not found."},404);
    return json({ok:true});
   }
