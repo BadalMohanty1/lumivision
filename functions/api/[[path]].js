@@ -20,6 +20,22 @@ export async function onRequest({request,env}) {
  const url=new URL(request.url), path=url.pathname.replace(/\/$/,""), method=request.method;
  if(!path.startsWith("/api/"))return new Response("Not found",{status:404});
  if(method!=="GET"&&!sameOrigin(request))return json({error:"Invalid request origin."},403);
+  if(path==="/api/payments/webhook"&&method==="POST"){
+   const secret=env.RAZORPAY_WEBHOOK_SECRET;
+   if(!secret)return json({error:"Webhook secret is not configured."},503);
+   const raw=await request.text(), supplied=request.headers.get("x-razorpay-signature")||"";
+   const key=await crypto.subtle.importKey("raw",enc.encode(secret),{name:"HMAC",hash:"SHA-256"},false,["sign"]);
+   const expected=hex(await crypto.subtle.sign("HMAC",key,enc.encode(raw)));
+   if(expected.length!==supplied.length||![...expected].every((c,i)=>c===supplied[i]))return json({error:"Invalid webhook signature."},400);
+   let event;try{event=JSON.parse(raw)}catch{return json({error:"Invalid webhook body."},400)}
+   const entity=event.payload?.payment?.entity||event.payload?.order?.entity;
+   const gatewayOrderId=entity?.order_id||entity?.id;
+   if(gatewayOrderId&&["payment.captured","order.paid","payment.failed"].includes(event.event)){
+    const row=await env.DB.prepare("SELECT id,notes FROM orders WHERE notes LIKE ? ORDER BY created_at DESC LIMIT 1").bind("%"+gatewayOrderId+"%").first();
+    if(row){let details={};try{details=JSON.parse(row.notes||"{}")}catch{};if(details.gateway_order_id===gatewayOrderId){details.payment_status=event.event==="payment.failed"?"failed":"captured";if(entity?.id)details.razorpay_payment_id=entity.id;await env.DB.prepare("UPDATE orders SET notes=? WHERE id=?").bind(JSON.stringify(details),row.id).run();}}
+   }
+   return json({ok:true});
+  }
  if(path==="/api/health"&&method==="GET"){
   try{
    const tables=await env.DB.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name IN ('users','sessions','appointments','orders','wishlist') ORDER BY name").all();
@@ -61,6 +77,45 @@ export async function onRequest({request,env}) {
   const user=await requireAuth(request,env);
   if(path==="/api/me"&&method==="GET")return json({user});
   if(!user)return json({error:"Please sign in to continue."},401);
+  if(path==="/api/payments/create"&&method==="POST"){
+   if(!env.RAZORPAY_KEY_ID||!env.RAZORPAY_KEY_SECRET)return json({error:"Razorpay is not configured on the server."},503);
+   const x=await body(request);if(!x||typeof x.order_id!=="string")return json({error:"Order reference is required."},400);
+   const row=await env.DB.prepare("SELECT id,total_amount,notes,user_id FROM orders WHERE id=? AND user_id=?").bind(x.order_id,user.id).first();
+   if(!row)return json({error:"Order not found."},404);
+   let details={};try{details=JSON.parse(row.notes||"{}")}catch{}
+   if(details.payment_method!=="RAZORPAY")return json({error:"This order is not configured for Razorpay."},400);
+   if(details.payment_status==="captured")return json({error:"This order is already paid."},409);
+   if(!Number.isInteger(row.total_amount)||row.total_amount<1)return json({error:"Invalid order amount."},400);
+   let gatewayOrderId=details.gateway_order_id;
+   if(!gatewayOrderId){
+    const authHeader="Basic "+btoa(env.RAZORPAY_KEY_ID+":"+env.RAZORPAY_KEY_SECRET);
+    const response=await fetch("https://api.razorpay.com/v1/orders",{method:"POST",headers:{"authorization":authHeader,"content-type":"application/json"},body:JSON.stringify({amount:row.total_amount*100,currency:"INR",receipt:row.id,notes:{lumivision_order_id:row.id}})});
+    const data=await response.json().catch(()=>({}));
+    if(!response.ok||!data.id){console.error("Razorpay order creation failed",data);return json({error:"Razorpay could not create the payment order. Please retry or choose COD."},502);}
+    gatewayOrderId=data.id;details.gateway_order_id=gatewayOrderId;details.payment_status="gateway_order_created";
+    await env.DB.prepare("UPDATE orders SET notes=? WHERE id=? AND user_id=?").bind(JSON.stringify(details),row.id,user.id).run();
+   }
+   return json({key_id:env.RAZORPAY_KEY_ID,razorpay_order_id:gatewayOrderId,amount:row.total_amount*100,currency:"INR",name:"LUMIVISION — Eye & Vision Care",description:"Order "+row.id,local_order_id:row.id,prefill:{name:details.customer_name||user.name,email:user.email,contact:details.customer_phone||user.phone||""}});
+  }
+  if(path==="/api/payments/verify"&&method==="POST"){
+   if(!env.RAZORPAY_KEY_SECRET)return json({error:"Razorpay is not configured on the server."},503);
+   const x=await body(request);if(!x||typeof x.order_id!=="string"||typeof x.razorpay_payment_id!=="string"||typeof x.razorpay_signature!=="string")return json({error:"Payment verification details are incomplete."},400);
+   const row=await env.DB.prepare("SELECT id,total_amount,notes,user_id FROM orders WHERE id=? AND user_id=?").bind(x.order_id,user.id).first();
+   if(!row)return json({error:"Order not found."},404);
+   let details={};try{details=JSON.parse(row.notes||"{}")}catch{}
+   if(!details.gateway_order_id)return json({error:"No Razorpay order is linked to this order."},400);
+   const key=await crypto.subtle.importKey("raw",enc.encode(env.RAZORPAY_KEY_SECRET),{name:"HMAC",hash:"SHA-256"},false,["sign"]);
+   const expected=hex(await crypto.subtle.sign("HMAC",key,enc.encode(details.gateway_order_id+"|"+x.razorpay_payment_id)));
+   const supplied=x.razorpay_signature;
+   if(expected.length!==supplied.length||![...expected].every((c,i)=>c===supplied[i]))return json({error:"Payment signature verification failed."},400);
+   const authHeader="Basic "+btoa(env.RAZORPAY_KEY_ID+":"+env.RAZORPAY_KEY_SECRET);
+   const response=await fetch("https://api.razorpay.com/v1/payments/"+encodeURIComponent(x.razorpay_payment_id),{headers:{authorization:authHeader}});
+   const payment=await response.json().catch(()=>({}));
+   if(!response.ok||payment.order_id!==details.gateway_order_id||payment.amount!==row.total_amount*100||payment.currency!=="INR"||payment.status!=="captured")return json({error:"Payment is not yet captured. Please wait and refresh your order status; do not pay again immediately."},409);
+   details.payment_status="captured";details.razorpay_payment_id=x.razorpay_payment_id;details.razorpay_verified_at=new Date().toISOString();
+   await env.DB.prepare("UPDATE orders SET notes=? WHERE id=? AND user_id=?").bind(JSON.stringify(details),row.id,user.id).run();
+   return json({ok:true,payment_status:"captured",order_id:row.id});
+  }
   if(path==="/api/profile"&&method==="PATCH"){
    const x=await body(request);if(!x||typeof x.name!=="string"||x.name.trim().length<2||x.name.length>100||!(x.phone===null||typeof x.phone==="string")||(x.phone&&x.phone.length>30))return json({error:"Check your name and phone number."},400);
    await env.DB.prepare("UPDATE users SET name=?,phone=? WHERE id=?").bind(x.name.trim(),x.phone||null,user.id).run();return json({ok:true});
