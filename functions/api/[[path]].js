@@ -316,6 +316,24 @@ async function handleRequest({request,env}) {
    const [totals,payments]=await Promise.all([env.DB.prepare("SELECT COUNT(*) AS invoice_count,COALESCE(SUM(total_amount),0) AS billed,COALESCE(SUM(paid_amount),0) AS collected,COALESCE(SUM(total_amount-paid_amount),0) AS outstanding FROM billing_invoices WHERE date(created_at)>=? AND date(created_at)<=?").bind(from,to).first(),env.DB.prepare("SELECT p.payment_method,COALESCE(SUM(p.amount),0) AS amount,COUNT(*) AS transactions FROM billing_payments p JOIN billing_invoices i ON i.id=p.invoice_id WHERE date(p.created_at)>=? AND date(p.created_at)<=? GROUP BY p.payment_method").bind(from,to).all()]);
    return json({from,to,summary:totals,payments:payments.results});
   }
+  if(path==="/api/admin/analytics"&&method==="GET"){
+   if(!user||user.role!=="admin")return json({error:"Administrator access required."},403);
+   await ensureBilling(env.DB);await ensureProducts(env.DB);
+   const today=new Date().toISOString().slice(0,10),from=url.searchParams.get("from")||today.slice(0,8)+"01",to=url.searchParams.get("to")||today;
+   if(!/^\\d{4}-\\d{2}-\\d{2}$/.test(from)||!/^\\d{4}-\\d{2}-\\d{2}$/.test(to)||from>to)return json({error:"Choose a valid date range."},400);
+   const [summary,patients,appointments,orders,stock,daily,payments,statuses,staff]=await Promise.all([
+    env.DB.prepare("SELECT COUNT(*) AS invoice_count,COALESCE(SUM(total_amount),0) AS billed,COALESCE(SUM(paid_amount),0) AS collected,COALESCE(SUM(total_amount-paid_amount),0) AS outstanding FROM billing_invoices WHERE date(created_at)>=? AND date(created_at)<=?").bind(from,to).first(),
+    env.DB.prepare("SELECT COUNT(*) AS n FROM users WHERE role='customer'").first(),
+    env.DB.prepare("SELECT COUNT(*) AS n FROM appointments WHERE date(created_at)>=? AND date(created_at)<=?").bind(from,to).first(),
+    env.DB.prepare("SELECT COUNT(*) AS n FROM orders WHERE date(created_at)>=? AND date(created_at)<=?").bind(from,to).first(),
+    env.DB.prepare("SELECT SUM(CASE WHEN active=1 THEN 1 ELSE 0 END) AS active_products,SUM(CASE WHEN active=1 AND stock<=2 THEN 1 ELSE 0 END) AS low_stock_products FROM products").first(),
+    env.DB.prepare("SELECT date(created_at) AS day,COALESCE(SUM(amount),0) AS amount FROM billing_payments WHERE date(created_at)>=? AND date(created_at)<=? GROUP BY date(created_at) ORDER BY day").bind(from,to).all(),
+    env.DB.prepare("SELECT payment_method,COALESCE(SUM(amount),0) AS amount,COUNT(*) AS transactions FROM billing_payments WHERE date(created_at)>=? AND date(created_at)<=? GROUP BY payment_method ORDER BY amount DESC").bind(from,to).all(),
+    env.DB.prepare("SELECT status,COUNT(*) AS count FROM appointments WHERE date(created_at)>=? AND date(created_at)<=? GROUP BY status ORDER BY count DESC").bind(from,to).all(),
+    env.DB.prepare("SELECT u.name AS staff_name,COUNT(DISTINCT i.id) AS invoice_count,COALESCE(SUM(p.amount),0) AS collected FROM billing_invoices i LEFT JOIN users u ON u.id=i.created_by LEFT JOIN billing_payments p ON p.invoice_id=i.id AND date(p.created_at)>=? AND date(p.created_at)<=? WHERE date(i.created_at)>=? AND date(i.created_at)<=? GROUP BY i.created_by,u.name ORDER BY collected DESC LIMIT 8").bind(from,to,from,to).all()
+   ]);
+   return json({from,to,summary,registered_patients:Number(patients?.n||0),appointment_count:Number(appointments?.n||0),order_count:Number(orders?.n||0),active_products:Number(stock?.active_products||0),low_stock_products:Number(stock?.low_stock_products||0),daily_collections:daily.results||[],payment_methods:payments.results||[],appointment_status:statuses.results||[],staff_performance:staff.results||[]});
+  }
   if(path==="/api/patient-records"&&(method==="GET"||method==="POST")){
    if(!user)return json({error:"Please sign in."},401);
    await ensurePatientRecords(env.DB);await ensurePhase7(env.DB);
