@@ -20,13 +20,30 @@ export async function onRequest({request,env}) {
  const url=new URL(request.url), path=url.pathname.replace(/\/$/,""), method=request.method;
  if(!path.startsWith("/api/"))return new Response("Not found",{status:404});
  if(method!=="GET"&&!sameOrigin(request))return json({error:"Invalid request origin."},403);
+ if(path==="/api/health"&&method==="GET"){
+  try{
+   const tables=await env.DB.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name IN ('users','sessions','appointments','orders','wishlist') ORDER BY name").all();
+   const adminEmail=(env.ADMIN_EMAIL||"").trim().toLowerCase();
+   const admin=adminEmail?await env.DB.prepare("SELECT role FROM users WHERE email=?").bind(adminEmail).first():null;
+   return json({ok:true,database:"connected",tables:tables.results.map(x=>x.name),adminEmailConfigured:!!adminEmail,adminAccountCreated:!!admin,adminRole:admin?.role||null});
+  }catch(e){console.error("LUMIVISION health check failed",e);return json({ok:false,database:"query_failed",error:"Could not query the LUMIVISION database."},500)}
+ }
  try {
   if(path==="/api/register"&&method==="POST"){
-   const x=await body(request);if(!x||!validEmail(x.email)||typeof x.password!=="string"||x.password.length<10||x.password.length>128||typeof x.name!=="string"||x.name.trim().length<2||x.name.length>100)return json({error:"Enter your name, a valid email and a password of at least 10 characters."},400);
-   const email=x.email.trim().toLowerCase(), salt=id(), pass=await passwordHash(x.password,salt), uid=id();
+   const x=await body(request);
+   if(!x||!validEmail(x.email)||typeof x.password!=="string"||x.password.length<10||x.password.length>128||typeof x.name!=="string"||x.name.trim().length<2||x.name.length>100)return json({error:"Enter your name, a valid email and a password of at least 10 characters."},400);
+   const email=x.email.trim().toLowerCase();
+   const existing=await env.DB.prepare("SELECT id FROM users WHERE email=?").bind(email).first();
+   if(existing)return json({error:"An account already exists for this email. Please use Sign in instead."},409);
+   const salt=id(), pass=await passwordHash(x.password,salt), uid=id();
    const role=email===(env.ADMIN_EMAIL||"").trim().toLowerCase()?"admin":"customer";
-   try{await env.DB.prepare("INSERT INTO users(id,email,name,password_hash,password_salt,role) VALUES(?,?,?,?,?,?)").bind(uid,email,x.name.trim(),pass,salt,role).run()}catch{return json({error:"An account with this email may already exist."},409)}
-   const token=id(), th=await hash(token);await env.DB.prepare("INSERT INTO sessions(token_hash,user_id,expires_at) VALUES(?,?,datetime('now','+14 days'))").bind(th,uid).run();
+   try{
+    await env.DB.prepare("INSERT INTO users(id,email,name,password_hash,password_salt,role) VALUES(?,?,?,?,?,?)").bind(uid,email,x.name.trim(),pass,salt,role).run();
+   }catch(e){console.error("LUMIVISION user insert failed",e);return json({error:"Could not create the account record. Please retry once."},500)}
+   const token=id(), th=await hash(token);
+   try{
+    await env.DB.prepare("INSERT INTO sessions(token_hash,user_id,expires_at) VALUES(?,?,datetime('now','+14 days'))").bind(th,uid).run();
+   }catch(e){console.error("LUMIVISION session creation failed",e);return json({error:"Your account was created, but automatic sign-in failed. Please use Sign in with the password you just created."},500)}
    return new Response(JSON.stringify({user:{id:uid,email,name:x.name.trim(),role}}),{headers:{"content-type":"application/json","cache-control":"no-store","set-cookie":cookie(token,1209600)}});
   }
   if(path==="/api/login"&&method==="POST"){
@@ -78,5 +95,5 @@ export async function onRequest({request,env}) {
    if(user.role!=="admin")return json({error:"Administrator access required."},403);const x=await body(request);if(!x?.id||!["enquiry","confirmed","fulfilled","cancelled"].includes(x.status))return json({error:"Invalid status."},400);await env.DB.prepare("UPDATE orders SET status=? WHERE id=?").bind(x.status,x.id).run();return json({ok:true});
   }
   return json({error:"Not found."},404);
- }catch(e){return json({error:"The request could not be completed. Please try again."},500)}
+ }catch(e){console.error("LUMIVISION API request failed",path,e);return json({error:"The request could not be completed. Please retry. If this persists, check the API health endpoint."},500)}
 }
