@@ -394,7 +394,7 @@ async function loadPhase30Analytics(){
  try{
   const d=await lvApi('admin/analytics?from='+encodeURIComponent(from)+'&to='+encodeURIComponent(to));
   const s=d.summary||{};
-  $('analytics-collected').textContent=rupees(s.collected);
+  $('analytics-collected').textContent=rupees(d.collected_in_period);
   $('analytics-billed').textContent=rupees(s.billed);
   $('analytics-outstanding').textContent=rupees(s.outstanding);
   $('analytics-invoices').textContent=Number(s.invoice_count||0).toLocaleString('en-IN');
