@@ -36,18 +36,52 @@ section{padding:72px 0}.head{text-align:center;max-width:680px;margin:0 auto 36p
 .empty-products{grid-column:1/-1;text-align:center;padding:35px;color:var(--muted)}
 @media(max-width:760px){.product-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.shop-tools input,.shop-tools select{min-width:0;width:100%}.shop-tools{width:100%}}
 @media(max-width:480px){.product-grid{grid-template-columns:1fr}.product-visual{height:210px}}
+
+/* LUXURY EDITORIAL REFRESH */
+:root{--green:#102d2a;--ink:#172c29;--gold:#b99a62;--paper:#f7f5ef;--muted:#697873;--mint:#e9eee8}
+body{background:#f7f5ef;color:#172c29;font-family:Arial,sans-serif;letter-spacing:.005em}
+header{background:#f7f5eff2;border-bottom:1px solid #ded8ca}
+nav{height:82px}.mark{background:#102d2a;border:1px solid #b99a62;border-radius:50%;font-family:Georgia,serif}
+.brand{letter-spacing:.12em;font-size:14px}.brand small{letter-spacing:.24em;font-size:9px;margin-top:3px}
+.links{letter-spacing:.06em;font-size:12px;text-transform:uppercase;gap:26px}
+.links a:hover{color:#a17c42}
+.btn{background:#102d2a;border:1px solid #b99a62;border-radius:2px;padding:14px 22px;letter-spacing:.08em;text-transform:uppercase;font-size:11px;transition:.2s}
+.btn:hover{background:#214640}
+.hero{padding:100px 0 92px;background:radial-gradient(ellipse at 80% 20%,#d8e1d8 0,transparent 38%),linear-gradient(115deg,#f8f6f0,#e8eee8)}
+.hero-grid{gap:70px}.hero h1{font:clamp(48px,6.7vw,78px)/1.02 Georgia,serif;letter-spacing:-.035em;color:#102d2a;margin:22px 0}
+.hero p{font-size:17px;line-height:1.9;max-width:510px;color:#596b65}
+.eyebrow{font-size:10px;letter-spacing:.28em;color:#9a7948}
+.art{min-height:390px;border-radius:48% 48% 2px 2px;background:linear-gradient(145deg,#d9e5dc,#b9cfc2);border:1px solid #c3d0c5;box-shadow:inset 0 0 0 12px #ffffff35}
+.eye{border:7px solid #102d2a;box-shadow:0 16px 38px #183b3022}
+section{padding:88px 0}.head{margin-bottom:44px}.head h2,.about h2{font:clamp(34px,4vw,48px)/1.12 Georgia,serif;letter-spacing:-.025em;color:#102d2a}
+.head p,.about p{line-height:1.85}.cards{gap:16px}.card{border:1px solid #e4dfd3;border-radius:2px;padding:28px;background:#fffefa;transition:transform .2s,border-color .2s}.card:hover{transform:translateY(-3px);border-color:#c7b58e}.card h3{font:23px Georgia,serif;color:#173b35}.about{background:#e9eee8}
+.note{border-left:2px solid #b99a62;background:#f9f7f0;padding:20px}
+.appointment{background:#102d2a}.appointment .head h2{color:#fff}.appointment .head p{color:#c8d5ce}
+.form input,.form select,.form textarea{border:1px solid #627a70;background:#183a35;border-radius:2px;padding:15px;color:#fff}.form input:focus,.form select:focus,.form textarea:focus{outline:1px solid #c4a56b;border-color:#c4a56b}.form button{background:#c5a66c;color:#142e2a}
+.contact{border:1px solid #e2dccf;border-radius:2px;padding:34px;background:#fffefa;line-height:2}.contact .btn{line-height:1.4}
+footer{background:#0b211f}.foot{letter-spacing:.04em}
+#shop{background:#fbfaf6}.shop-intro strong{font:25px Georgia,serif}.cart-pill{background:#e9eee8;border:1px solid #d4ded5;border-radius:2px;letter-spacing:.04em}
+.shop-tools input,.shop-tools select{border:1px solid #d8d3c6;border-radius:2px;background:#fffefa;font-size:13px}
+.product{border:1px solid #e4dfd3;border-radius:2px;background:#fffefa;transition:transform .2s,box-shadow .2s}.product:hover{transform:translateY(-4px);box-shadow:0 14px 30px #183b3012}
+.product-visual{height:220px;background:linear-gradient(145deg,#edf0e9,#d9e3d9)}.product-visual svg{filter:drop-shadow(0 8px 5px #102d2a18)}
+.product-tag{border-radius:2px;background:#102d2a;color:#f5eddd;text-transform:uppercase;letter-spacing:.1em;font-size:9px}
+.product-info{padding:21px}.product-info h3{font-size:23px}.price{color:#173b35}.sample-note{color:#977542}
+.product-actions button{border-radius:2px;text-transform:uppercase;letter-spacing:.06em;font-size:10px;padding:12px 6px}
+.product-actions .add{background:#102d2a}.product-actions .ask{border-color:#b99a62;color:#173b35}
+.shop-banner{background:#edf1e9;border:1px solid #dce3d9;border-radius:2px;padding:22px;line-height:1.8}
+@media(max-width:760px){nav{height:70px}.hero{padding:65px 0}.hero-grid{gap:32px}.art{min-height:260px}section{padding:65px 0}.product-visual{height:190px}}
 </style></head><body>
 <header><div class="wrap"><nav><a class="brand" href="#"><span class="mark">L</span><span>LUMIVISION<small>EYE & VISION CARE</small></span></a><div class="links"><a href="#shop">Shop</a><a href="#services">Services</a><a href="#about">About</a><a href="#appointment">Appointment</a><a href="#contact">Contact</a></div><a class="btn" href="#shop">Shop eyewear</a></nav></div></header>
-<main><section class="hero"><div class="wrap hero-grid"><div><div class="eyebrow">See clearly. Live fully.</div><h1>Care for your eyes.<br>Clarity for life.</h1><p>Professional optometry and vision care, with a thoughtful approach to every stage of your eye health journey.</p><a class="btn" href="#appointment">Request an appointment</a></div><div class="art" role="img" aria-label="Stylised eye illustration"><div class="eye"><div class="iris"></div></div></div></div></section>
+<main><section class="hero"><div class="wrap hero-grid"><div><div class="eyebrow">See clearly. Live fully.</div><h1>A clearer view.<br>A finer way to see.</h1><p>Thoughtful optometry, considered eyewear and personal attention — brought together in one refined vision-care experience.</p><a class="btn" href="#appointment">Book your private consultation</a></div><div class="art" role="img" aria-label="Stylised eye illustration"><div class="eye"><div class="iris"></div></div></div></div></section>
 
 <section id="shop"><div class="wrap">
-<div class="head"><div class="eyebrow">LUMIVISION eyewear store</div><h2>Find your perfect frame</h2><p>Explore our sample collection of optical frames. Choose a style and contact us to check real stock, lens options and fitting.</p></div>
+<div class="head"><div class="eyebrow">THE LUMIVISION EDIT</div><h2>The art of seeing well</h2><p>Discover considered frame styles for everyday clarity and personal expression. Select a frame and enquire about prescription lenses and fitting.</p></div>
 <div class="shop-intro"><div><strong>Shop eyewear</strong><div style="font-size:13px;color:var(--muted)">Demo catalogue · Prices and products are illustrative</div></div><div class="cart-pill"><span>Shopping bag</span><span id="cart-count">0</span><span>items</span></div></div>
 <div class="shop-tools"><input id="product-search" type="search" placeholder="Search frames..." aria-label="Search frames"><select id="product-category" aria-label="Filter by category"><option value="all">All collections</option><option value="men">Men</option><option value="women">Women</option><option value="kids">Kids</option><option value="sunglasses">Sunglasses</option></select><select id="product-shape" aria-label="Filter by frame shape"><option value="all">All shapes</option><option value="rectangle">Rectangle</option><option value="round">Round</option><option value="aviator">Aviator</option><option value="cat-eye">Cat-eye</option><option value="square">Square</option></select></div>
 <div class="product-grid" id="product-grid" aria-live="polite"></div>
 <div class="shop-banner"><strong>How ordering works:</strong> Add frames to your shopping bag, then send your selection to LUMIVISION on WhatsApp. We will confirm actual stock, final pricing, prescription lens options and delivery or collection. Sample products and prices are not live inventory or confirmed offers.</div>
 <div style="text-align:center;margin-top:22px"><button class="btn" id="send-cart" type="button">Send shopping bag on WhatsApp</button></div>
-</div></section>\n<section id="services"><div class="wrap"><div class="head"><div class="eyebrow">What we do</div><h2>Eye care services</h2><p>Patient-focused optometry and optical services. Please confirm service availability when booking.</p></div><div class="cards">
+</div></section>\n<section id="services"><div class="wrap"><div class="head"><div class="eyebrow">What we do</div><h2>Expertise in every detail</h2><p>Patient-focused optometry and optical services. Please confirm service availability when booking.</p></div><div class="cards">
 <div class="card"><h3>Comprehensive eye examination</h3><p>Vision assessment and refraction to help identify your visual needs.</p></div>
 <div class="card"><h3>Optical services</h3><p>Guidance on spectacles, lenses, frame selection and fitting.</p></div>
 <div class="card"><h3>Paediatric vision care</h3><p>Age-appropriate vision screening and assessment for children.</p></div>
@@ -55,7 +89,7 @@ section{padding:72px 0}.head{text-align:center;max-width:680px;margin:0 auto 36p
 <div class="card"><h3>Binocular vision assessment</h3><p>Assessment of eye coordination and selected visual function concerns.</p></div>
 <div class="card"><h3>Eye health screening</h3><p>Screening to identify concerns that may need ophthalmologist referral.</p></div>
 </div></div></section>
-<section class="about" id="about"><div class="wrap about-grid"><div><div class="eyebrow">About Lumivision</div><h2>Personal attention. Professional vision care.</h2><p>LUMIVISION Eye & Vision Care is an optometry-led practice offering vision assessment and optical services in a welcoming setting.</p><p>Our focus is clear communication, appropriate assessment and helping each patient understand the next steps for their visual needs.</p><div class="note"><strong>Important:</strong> Services are provided within the scope of optometry. Conditions requiring medical diagnosis, treatment or surgery are referred to an ophthalmologist or appropriate healthcare facility.</div></div><div class="card"><h3>Our commitment</h3><p>Patient-centred consultations</p><p>Clear explanations and practical advice</p><p>Responsible referral when specialist care is needed</p><p>Respectful care for children and adults</p></div></div></section>
+<section class="about" id="about"><div class="wrap about-grid"><div><div class="eyebrow">About Lumivision</div><h2>Vision care, with a personal touch.</h2><p>LUMIVISION Eye & Vision Care is an optometry-led practice offering vision assessment and optical services in a welcoming setting.</p><p>Our focus is clear communication, appropriate assessment and helping each patient understand the next steps for their visual needs.</p><div class="note"><strong>Important:</strong> Services are provided within the scope of optometry. Conditions requiring medical diagnosis, treatment or surgery are referred to an ophthalmologist or appropriate healthcare facility.</div></div><div class="card"><h3>Our commitment</h3><p>Patient-centred consultations</p><p>Clear explanations and practical advice</p><p>Responsible referral when specialist care is needed</p><p>Respectful care for children and adults</p></div></div></section>
 <section class="appointment" id="appointment"><div class="wrap"><div class="head"><div class="eyebrow">Get in touch</div><h2>Request an appointment</h2><p>Complete the details. WhatsApp will open with your appointment request.</p></div><form class="form" id="booking"><input id="name" required placeholder="Your full name"><input id="phone" required type="tel" placeholder="Phone number"><select id="service"><option value="">Select a service</option><option>Comprehensive eye examination</option><option>Optical services</option><option>Paediatric vision care</option><option>Contact lens consultation</option><option>Binocular vision assessment</option><option>Other</option></select><input id="date" type="date" aria-label="Preferred date"><textarea id="message" placeholder="Additional information (optional)"></textarea><button class="btn" type="submit">Send appointment request</button></form><p class="small">Requests are sent via WhatsApp to +91 93485 28182. Do not include sensitive medical information.</p></div></section>
 <section id="contact"><div class="wrap"><div class="head"><div class="eyebrow">Visit or contact us</div><h2>We’re here to help</h2></div><div class="contact"><strong>LUMIVISION — Kakatpur Branch</strong><br>Akhuria, Raisa, Kakatpur, Patapur, Kakatpur, Odisha 752108, India<br>Appointments / WhatsApp: <a href="https://wa.me/919348528182">+91 93485 28182</a><p><a class="btn" href="https://maps.app.goo.gl/gaTfNbSsQ2j9UfkJ9?g_st=ac" target="_blank" rel="noopener">Get directions on Google Maps</a></p><p style="color:#61716d;font-size:13px">Availability: Open all day.</p></div></div></section></main>
 <footer><div class="wrap"><div class="foot"><span>© <span id="year"></span> LUMIVISION Eye & Vision Care</span><span>Optometry • Vision care • Optical services</span></div><p style="color:#9eb5ad;font-size:12px">This website provides general information and is not a substitute for a professional eye examination or emergency medical care.</p></div></footer>
