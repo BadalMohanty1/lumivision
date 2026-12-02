@@ -13,6 +13,25 @@ function getCookie(req,name){return (req.headers.get("Cookie")||"").split(";").m
 async function body(req){try{return await req.json()}catch{return null}}
 function validEmail(s){return typeof s==="string"&&s.length<=254&&/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s)}
 function sameOrigin(req){const origin=req.headers.get("Origin");return !origin||origin===new URL(req.url).origin}
+async function patientCryptoKey(secret){
+ if(!secret)throw new Error("Patient record encryption is not configured. Add PATIENT_RECORDS_KEY as a Cloudflare secret.");
+ const raw=await crypto.subtle.digest("SHA-256",enc.encode(secret));
+ return crypto.subtle.importKey("raw",raw,{name:"AES-GCM"},false,["encrypt","decrypt"]);
+}
+async function encryptPatientRecord(value,secret){
+ const iv=crypto.getRandomValues(new Uint8Array(12)),key=await patientCryptoKey(secret);
+ const cipher=await crypto.subtle.encrypt({name:"AES-GCM",iv},key,enc.encode(JSON.stringify(value)));
+ return {iv:b64(iv),cipher:b64(cipher)};
+}
+async function decryptPatientRecord(ivText,cipherText,secret){
+ const key=await patientCryptoKey(secret),from=b=>Uint8Array.from(atob(b.replace(/-/g,"+").replace(/_/g,"/")+"=".repeat((4-b.length%4)%4)),c=>c.charCodeAt(0));
+ const plain=await crypto.subtle.decrypt({name:"AES-GCM",iv:from(ivText)},key,from(cipherText));
+ return JSON.parse(new TextDecoder().decode(plain));
+}
+async function ensurePatientRecords(DB){
+ await DB.prepare("CREATE TABLE IF NOT EXISTS patient_records (id TEXT PRIMARY KEY,patient_user_id TEXT NOT NULL,created_by TEXT NOT NULL,record_date TEXT NOT NULL,record_type TEXT NOT NULL,iv TEXT NOT NULL,ciphertext TEXT NOT NULL,created_at TEXT NOT NULL DEFAULT (datetime('now')),updated_at TEXT NOT NULL DEFAULT (datetime('now')))").run();
+ await DB.prepare("CREATE INDEX IF NOT EXISTS idx_patient_records_user_date ON patient_records(patient_user_id,record_date DESC)").run();
+}
 async function ensureAppointmentTime(DB){
  const info=await DB.prepare("PRAGMA table_info(appointments)").all();
  if(!info.results.some(c=>c.name==="preferred_time"))await DB.prepare("ALTER TABLE appointments ADD COLUMN preferred_time TEXT").run();
@@ -127,6 +146,31 @@ export async function onRequest({request,env}) {
    return new Response(JSON.stringify({ok:true}),{headers:{"content-type":"application/json","cache-control":"no-store","set-cookie": cookie("",0)}});
   }
   const user=await requireAuth(request,env);
+  if(path==="/api/patient-records"&&(method==="GET"||method==="POST")){
+   if(!user)return json({error:"Please sign in."},401);
+   await ensurePatientRecords(env.DB);
+   if(method==="POST"){
+    if(user.role!=="admin")return json({error:"Only the optometry administrator can create clinical records."},403);
+    const x=await body(request);
+    const required=["patient_email","record_date","record_type","od_sph","od_cyl","od_axis","os_sph","os_cyl","os_axis","add","pd","visual_acuity_od","visual_acuity_os","iop_od","iop_os","anterior_segment","posterior_segment","assessment","plan","referral","clinical_notes"];
+    if(!x||required.some(k=>typeof x[k]!=="string"||x[k].length>2000)||!validEmail(x.patient_email)||!/^\\d{4}-\\d{2}-\\d{2}$/.test(x.record_date)||!["spectacle_prescription","contact_lens","comprehensive_exam","follow_up"].includes(x.record_type))return json({error:"Complete the required patient and examination fields."},400);
+    const patient=await env.DB.prepare("SELECT id FROM users WHERE email=?").bind(x.patient_email.trim().toLowerCase()).first();
+    if(!patient)return json({error:"No customer account found for that email. Ask the patient to register first."},404);
+    if(!env.PATIENT_RECORDS_KEY)return json({error:"Clinical record encryption is not configured. Add the PATIENT_RECORDS_KEY Cloudflare secret first."},503);
+    const payload={od_sph:x.od_sph,od_cyl:x.od_cyl,od_axis:x.od_axis,os_sph:x.os_sph,os_cyl:x.os_cyl,os_axis:x.os_axis,add:x.add,pd:x.pd,visual_acuity_od:x.visual_acuity_od,visual_acuity_os:x.visual_acuity_os,iop_od:x.iop_od,iop_os:x.iop_os,anterior_segment:x.anterior_segment,posterior_segment:x.posterior_segment,assessment:x.assessment,plan:x.plan,referral:x.referral,clinical_notes:x.clinical_notes};
+    const encrypted=await encryptPatientRecord(payload,env.PATIENT_RECORDS_KEY),rid=id();
+    await env.DB.prepare("INSERT INTO patient_records(id,patient_user_id,created_by,record_date,record_type,iv,ciphertext) VALUES(?,?,?,?,?,?,?)").bind(rid,patient.id,user.id,x.record_date,x.record_type,encrypted.iv,encrypted.cipher).run();
+    return json({ok:true,id:rid,message:"Encrypted clinical record saved."},201);
+   }
+   const target=user.role==="admin"?(url.searchParams.get("email")||"").trim().toLowerCase():user.email;
+   let patientId=user.id;
+   if(user.role==="admin"&&target){const p=await env.DB.prepare("SELECT id FROM users WHERE email=?").bind(target).first();if(!p)return json({records:[]});patientId=p.id;}
+   const rows=await env.DB.prepare("SELECT id,patient_user_id,record_date,record_type,iv,ciphertext,created_at FROM patient_records WHERE patient_user_id=? ORDER BY record_date DESC,created_at DESC LIMIT 100").bind(patientId).all();
+   if(rows.results.length&&!env.PATIENT_RECORDS_KEY)return json({error:"Clinical record encryption key is not configured."},503);
+   const records=[];for(const r of rows.results){try{records.push({id:r.id,record_date:r.record_date,record_type:r.record_type,created_at:r.created_at,...await decryptPatientRecord(r.iv,r.ciphertext,env.PATIENT_RECORDS_KEY)})}catch(e){console.error("Clinical record decrypt failed",r.id);return json({error:"A clinical record could not be decrypted. Check PATIENT_RECORDS_KEY; do not change or rotate it."},500)}}
+   return json({records});
+  }
+
   if(path==="/api/me"&&method==="GET")return json({user});
   if(path==="/api/admin/product-image"&&method==="POST"){
    if(user.role!=="admin")return json({error:"Administrator access required."},403);
