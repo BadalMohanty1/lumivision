@@ -40,6 +40,16 @@ async function ensurePhase7(DB){
 async function logPatientAudit(DB,actor,action,target,details=""){
  await DB.prepare("INSERT INTO patient_audit_logs(id,actor_user_id,action,target_user_id,details) VALUES(?,?,?,?,?)").bind(id(),actor,action,target||null,String(details).slice(0,300)).run();
 }
+async function ensurePhase8(DB){
+ await DB.prepare("CREATE TABLE IF NOT EXISTS patient_notifications (id TEXT PRIMARY KEY,patient_user_id TEXT NOT NULL,notification_type TEXT NOT NULL,recipient_phone TEXT NOT NULL,related_id TEXT,provider_message_id TEXT,status TEXT NOT NULL,error TEXT,sent_by TEXT NOT NULL,created_at TEXT NOT NULL DEFAULT (datetime('now')))").run();
+ await DB.prepare("CREATE INDEX IF NOT EXISTS patient_notifications_patient_date ON patient_notifications(patient_user_id,created_at DESC)").run();
+}
+function whatsappPhone(value){
+ const digits=String(value||"").replace(/[^0-9]/g,"");
+ if(digits.length===10)return "91"+digits;
+ if(digits.length===12&&digits.startsWith("91"))return digits;
+ return null;
+}
 async function ensureAppointmentTime(DB){
  const info=await DB.prepare("PRAGMA table_info(appointments)").all();
  if(!info.results.some(c=>c.name==="preferred_time"))await DB.prepare("ALTER TABLE appointments ADD COLUMN preferred_time TEXT").run();
@@ -241,6 +251,50 @@ export async function onRequest({request,env}) {
    await ensurePhase7(env.DB);
    const rows=await env.DB.prepare("SELECT l.id,l.action,l.details,l.created_at,a.name AS actor_name,a.email AS actor_email,p.name AS patient_name,p.email AS patient_email FROM patient_audit_logs l LEFT JOIN users a ON a.id=l.actor_user_id LEFT JOIN users p ON p.id=l.target_user_id ORDER BY l.created_at DESC LIMIT 200").all();
    return json({logs:rows.results});
+  }
+  if(path==="/api/admin/notifications"&&method==="GET"){
+   if(!user||user.role!=="admin")return json({error:"Administrator access required."},403);
+   await ensurePhase8(env.DB);
+   const rows=await env.DB.prepare("SELECT n.id,n.notification_type,n.recipient_phone,n.related_id,n.provider_message_id,n.status,n.error,n.created_at,u.name AS patient_name,u.email AS patient_email FROM patient_notifications n LEFT JOIN users u ON u.id=n.patient_user_id ORDER BY n.created_at DESC LIMIT 100").all();
+   return json({notifications:rows.results});
+  }
+  if(path==="/api/admin/notifications/send"&&method==="POST"){
+   if(!user||user.role!=="admin")return json({error:"Administrator access required."},403);
+   await ensurePhase7(env.DB);await ensurePhase8(env.DB);
+   const x=await body(request),email=String(x?.email||"").trim().toLowerCase(),type=x?.notification_type;
+   if(!validEmail(email)||!["appointment_confirmation","follow_up_reminder"].includes(type))return json({error:"Enter a registered patient email and a supported notification type."},400);
+   const patient=await env.DB.prepare("SELECT id,name,phone FROM users WHERE email=? AND role='customer'").bind(email).first();
+   if(!patient)return json({error:"Patient account not found."},404);
+   const consent=await env.DB.prepare("SELECT status FROM patient_consents WHERE patient_user_id=? AND consent_type='whatsapp_notifications'").bind(patient.id).first();
+   if(!consent||consent.status!=="granted")return json({error:"WhatsApp notification consent is not recorded as granted. Obtain and record the patient's permission first."},403);
+   const to=whatsappPhone(patient.phone);if(!to)return json({error:"The patient account must have a valid Indian mobile number with 10 digits or +91 country code."},400);
+   let template="",parameters=[],relatedId=null;
+   if(type==="appointment_confirmation"){
+    const appointmentId=String(x.appointment_id||"").trim();if(!appointmentId)return json({error:"Select an appointment ID."},400);
+    const ap=await env.DB.prepare("SELECT id,service,preferred_date,preferred_time,status FROM appointments WHERE id=? AND user_id=?").bind(appointmentId,patient.id).first();
+    if(!ap)return json({error:"Appointment not found for this patient."},404);
+    if(ap.status!=="confirmed")return json({error:"Confirm the appointment in the admin dashboard before sending its confirmation."},409);
+    template=env.WHATSAPP_APPOINTMENT_TEMPLATE||"lumivision_appointment_confirmation";
+    parameters=[patient.name,ap.service,ap.preferred_date,ap.preferred_time||"As discussed"].map(text=>({type:"text",text:String(text).slice(0,200)}));relatedId=ap.id;
+   }else{
+    const followDate=String(x.follow_up_date||"");if(!/^\d{4}-\d{2}-\d{2}$/.test(followDate))return json({error:"Enter a valid follow-up date."},400);
+    await ensurePatientRecords(env.DB);if(!env.PATIENT_RECORDS_KEY)return json({error:"Clinical record encryption key is not configured."},503);
+    const records=await env.DB.prepare("SELECT id,iv,ciphertext FROM patient_records WHERE patient_user_id=? ORDER BY record_date DESC,created_at DESC LIMIT 100").bind(patient.id).all();
+    let matched=null;for(const row of records.results){try{const data=await decryptPatientRecord(row.iv,row.ciphertext,env.PATIENT_RECORDS_KEY);if(data.follow_up_date===followDate){matched=row;break;}}catch(e){return json({error:"A clinical record could not be decrypted. Check PATIENT_RECORDS_KEY."},500)}}
+    if(!matched)return json({error:"No clinical record has this follow-up date. Add the follow-up in the patient's record first."},404);
+    template=env.WHATSAPP_FOLLOWUP_TEMPLATE||"lumivision_follow_up_reminder";
+    parameters=[patient.name,followDate].map(text=>({type:"text",text:String(text).slice(0,200)}));relatedId=matched.id;
+   }
+   const phoneId=env.WHATSAPP_PHONE_NUMBER_ID,token=env.WHATSAPP_ACCESS_TOKEN;
+   if(!phoneId||!token)return json({error:"WhatsApp is not configured. Add WHATSAPP_PHONE_NUMBER_ID and WHATSAPP_ACCESS_TOKEN in Cloudflare secrets/variables."},503);
+   const version=String(env.WHATSAPP_GRAPH_VERSION||"v23.0").replace(/[^a-zA-Z0-9.]/g,"");
+   const payload={messaging_product:"whatsapp",to,type:"template",template:{name:template,language:{code:"en"},components:[{type:"body",parameters:parameters.map(p=>({type:"text",text:p.text}))}]}};
+   let response,data;try{response=await fetch("https://graph.facebook.com/"+version+"/"+encodeURIComponent(phoneId)+"/messages",{method:"POST",headers:{Authorization:"Bearer "+token,"Content-Type":"application/json"},body:JSON.stringify(payload)});data=await response.json()}catch(e){data={error:{message:"WhatsApp provider request failed."}};response={ok:false,status:0};}
+   const status=response.ok?"sent":"failed",providerId=data.messages?.[0]?.id||null,error=response.ok?null:String(data.error?.message||"WhatsApp rejected the message.").slice(0,300),notificationId=id();
+   await env.DB.prepare("INSERT INTO patient_notifications(id,patient_user_id,notification_type,recipient_phone,related_id,provider_message_id,status,error,sent_by) VALUES(?,?,?,?,?,?,?,?,?)").bind(notificationId,patient.id,type,"+"+to,relatedId,providerId,status,error,user.id).run();
+   await logPatientAudit(env.DB,user.id,"whatsapp_"+type+"_"+status,patient.id,"notification_id="+notificationId);
+   if(!response.ok)return json({error:"WhatsApp did not accept the message: "+error,notification_id:notificationId},502);
+   return json({ok:true,status,notification_id:notificationId,provider_message_id:providerId,message:"WhatsApp message accepted by Meta. Delivery status may update separately."},200);
   }
   if(path==="/api/admin/phase7-summary"&&method==="GET"){
    if(!user||user.role!=="admin")return json({error:"Administrator access required."},403);
