@@ -221,7 +221,7 @@ document.getElementById('product-search').addEventListener('input',renderProduct
 document.getElementById('product-category').addEventListener('change',renderProducts);
 document.getElementById('product-shape').addEventListener('change',renderProducts);
 document.getElementById('send-cart').addEventListener('click',()=>{if(!bag.length){alert('Your shopping bag is empty. Add a sample frame first.');return}window.open('https://wa.me/919348528182?text='+orderText(bag),'_blank')});updateBagUI();
-renderProducts();loadPublicProducts();
+renderProducts();
 document.getElementById('booking').addEventListener('submit',function(e){e.preventDefault();const n='919348528182';const v=id=>document.getElementById(id).value||'Not specified';const msg='Appointment request - LUMIVISION Eye & Vision Care%0AName: '+encodeURIComponent(v('name'))+'%0APhone: '+encodeURIComponent(v('phone'))+'%0AService: '+encodeURIComponent(v('service'))+'%0APreferred date: '+encodeURIComponent(v('date'))+'%0ANotes: '+encodeURIComponent(v('message'));window.open('https://wa.me/'+n+'?text='+msg,'_blank')});</script>
 <!-- LUMIVISION luxury storefront release: 2026-12-03 -->
 
@@ -336,6 +336,6 @@ $('account-logout').addEventListener('click',async()=>{try{await lvApi('logout',
 const oldSendCart=$('send-cart').onclick;
 $('send-cart').addEventListener('click',async()=>{if(lvUser&&bag.length){try{await lvApi('orders',{method:'POST',body:JSON.stringify({items:bag.map(p=>({id:p.id}))})})}catch(e){alert('Your WhatsApp enquiry can still be sent. Account order history: '+e.message)}}});
 const oldBooking=$('booking').addEventListener('submit',async function(){if(lvUser){try{await lvApi('appointments',{method:'POST',body:JSON.stringify({service:$('service').value||'General appointment',preferred_date:$('date').value,notes:$('message').value})})}catch(e){console.warn('Appointment was sent to WhatsApp; database copy failed:',e.message)}}});
-const resetToken=new URLSearchParams(location.search).get('reset_token');if(resetToken){showAccount();$('reset-password-form').hidden=false;$('account-title').textContent='Reset your password';$('account-message').textContent='Choose a new password for your account.'}loadSession();
+const resetToken=new URLSearchParams(location.search).get('reset_token');if(resetToken){showAccount();$('reset-password-form').hidden=false;$('account-title').textContent='Reset your password';$('account-message').textContent='Choose a new password for your account.'}loadSession();loadPublicProducts();
 </script>
 </body></html>
