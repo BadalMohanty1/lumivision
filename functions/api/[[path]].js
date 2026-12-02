@@ -156,7 +156,7 @@ export async function onRequest({request,env}) {
   const user=await requireAuth(request,env);
   if(path==="/api/patient-records"&&(method==="GET"||method==="POST")){
    if(!user)return json({error:"Please sign in."},401);
-   await ensurePatientRecords(env.DB);
+   await ensurePatientRecords(env.DB);await ensurePhase7(env.DB);
    if(method==="POST"){
     if(user.role!=="admin")return json({error:"Only the optometry administrator can create clinical records."},403);
     const x=await body(request);
@@ -168,6 +168,7 @@ export async function onRequest({request,env}) {
     const extra=["practitioner_name","practitioner_registration","cl_od_power","cl_od_cyl","cl_od_axis","cl_os_power","cl_os_cyl","cl_os_axis","cl_bc","cl_dia","cl_brand","cl_schedule","cl_instructions","follow_up_date","follow_up_recommendation"];if(extra.some(k=>x[k]!==undefined&&(typeof x[k]!=="string"||x[k].length>2000)))return json({error:"Check practitioner, contact lens and follow-up details."},400);if(x.follow_up_date&&!/^\d{4}-\d{2}-\d{2}$/.test(x.follow_up_date))return json({error:"Enter a valid follow-up date."},400);const payload={patient_name:patient.name,patient_email:patient.email,od_sph:x.od_sph,od_cyl:x.od_cyl,od_axis:x.od_axis,os_sph:x.os_sph,os_cyl:x.os_cyl,os_axis:x.os_axis,add:x.add,pd:x.pd,visual_acuity_od:x.visual_acuity_od,visual_acuity_os:x.visual_acuity_os,iop_od:x.iop_od,iop_os:x.iop_os,anterior_segment:x.anterior_segment,posterior_segment:x.posterior_segment,assessment:x.assessment,plan:x.plan,referral:x.referral,clinical_notes:x.clinical_notes,practitioner_name:x.practitioner_name||"",practitioner_registration:x.practitioner_registration||"",cl_od_power:x.cl_od_power||"",cl_od_cyl:x.cl_od_cyl||"",cl_od_axis:x.cl_od_axis||"",cl_os_power:x.cl_os_power||"",cl_os_cyl:x.cl_os_cyl||"",cl_os_axis:x.cl_os_axis||"",cl_bc:x.cl_bc||"",cl_dia:x.cl_dia||"",cl_brand:x.cl_brand||"",cl_schedule:x.cl_schedule||"",cl_instructions:x.cl_instructions||"",follow_up_date:x.follow_up_date||"",follow_up_recommendation:x.follow_up_recommendation||""};
     const encrypted=await encryptPatientRecord(payload,env.PATIENT_RECORDS_KEY),rid=id();
     await env.DB.prepare("INSERT INTO patient_records(id,patient_user_id,created_by,record_date,record_type,iv,ciphertext) VALUES(?,?,?,?,?,?,?)").bind(rid,patient.id,user.id,x.record_date,x.record_type,encrypted.iv,encrypted.cipher).run();
+    await logPatientAudit(env.DB,user.id,"clinical_record_created",patient.id,"record_type="+x.record_type+";date="+x.record_date);
     return json({ok:true,id:rid,message:"Encrypted clinical record saved."},201);
    }
    const target=user.role==="admin"?(url.searchParams.get("email")||"").trim().toLowerCase():user.email;
@@ -176,6 +177,7 @@ export async function onRequest({request,env}) {
    const rows=await env.DB.prepare("SELECT id,patient_user_id,record_date,record_type,iv,ciphertext,created_at FROM patient_records WHERE patient_user_id=? ORDER BY record_date DESC,created_at DESC LIMIT 100").bind(patientId).all();
    if(rows.results.length&&!env.PATIENT_RECORDS_KEY)return json({error:"Clinical record encryption key is not configured."},503);
    const records=[];for(const r of rows.results){try{records.push({id:r.id,record_date:r.record_date,record_type:r.record_type,created_at:r.created_at,...await decryptPatientRecord(r.iv,r.ciphertext,env.PATIENT_RECORDS_KEY)})}catch(e){console.error("Clinical record decrypt failed",r.id);return json({error:"A clinical record could not be decrypted. Check PATIENT_RECORDS_KEY; do not change or rotate it."},500)}}
+   await logPatientAudit(env.DB,user.id,"clinical_records_view",patientId,"count="+records.length);
    return json({records});
   }
 
@@ -183,7 +185,7 @@ export async function onRequest({request,env}) {
    if(!user||user.role!=="admin")return json({error:"Administrator access required."},403);
    await ensurePhase7(env.DB);
    const q=(url.searchParams.get("q")||"").trim().slice(0,100);
-   const like="%"+q.replace(/[\\%_]/g,"\\  if(path==="/api/me"&&method==="GET")return json({user});")+"%";
+   const like="%"+q+"%";
    const rows=await env.DB.prepare("SELECT u.id,u.name,u.email,u.phone,u.created_at,(SELECT COUNT(*) FROM patient_records pr WHERE pr.patient_user_id=u.id) AS record_count,(SELECT COUNT(*) FROM appointments ap WHERE ap.user_id=u.id) AS appointment_count FROM users u WHERE u.role='customer' AND (?='' OR u.name LIKE ? ESCAPE '\\' OR u.email LIKE ? ESCAPE '\\' OR COALESCE(u.phone,'') LIKE ? ESCAPE '\\') ORDER BY u.name LIMIT 100").bind(q,like,like,like).all();
    await logPatientAudit(env.DB,user.id,"patient_directory_view",null,"query="+q);
    return json({patients:rows.results});
@@ -253,6 +255,7 @@ export async function onRequest({request,env}) {
    ]);
    return json({patients:patients.n,clinical_records:records.n,appointments:appointments.n,orders:orders.n,open_appointments:openAppts.n,open_orders:openOrders.n});
   }
+
   if(path==="/api/me"&&method==="GET")return json({user});
   if(path==="/api/admin/product-image"&&method==="POST"){
    if(user.role!=="admin")return json({error:"Administrator access required."},403);
@@ -401,13 +404,13 @@ export async function onRequest({request,env}) {
    const pid=Number(url.searchParams.get("product_id"));if(!Number.isInteger(pid))return json({error:"Invalid item."},400);await env.DB.prepare("DELETE FROM wishlist WHERE user_id=? AND product_id=?").bind(user.id,pid).run();return json({ok:true});
   }
   if(path==="/api/admin/appointment-status"&&method==="PATCH"){
-   if(user.role!=="admin")return json({error:"Administrator access required."},403);const x=await body(request);if(!x?.id||!["requested","confirmed","completed","cancelled"].includes(x.status))return json({error:"Invalid status."},400);await env.DB.prepare("UPDATE appointments SET status=? WHERE id=?").bind(x.status,x.id).run();return json({ok:true});
+   if(user.role!=="admin")return json({error:"Administrator access required."},403);const x=await body(request);if(!x?.id||!["requested","confirmed","completed","cancelled"].includes(x.status))return json({error:"Invalid status."},400);const ap=await env.DB.prepare("SELECT user_id FROM appointments WHERE id=?").bind(x.id).first();await env.DB.prepare("UPDATE appointments SET status=? WHERE id=?").bind(x.status,x.id).run();if(ap){await ensurePhase7(env.DB);await logPatientAudit(env.DB,user.id,"appointment_status_"+x.status,ap.user_id,"appointment_id="+x.id);}return json({ok:true});
   }
   if(path==="/api/admin/order-status"&&method==="PATCH"){
    if(user.role!=="admin")return json({error:"Administrator access required."},403);
    const x=await body(request),allowed=["placed","confirmed","processing","shipped","delivered","cancelled"];
    if(!x?.id||!allowed.includes(x.status))return json({error:"Choose a valid order tracking status."},400);
-   const row=await env.DB.prepare("SELECT id,status,items_json,notes FROM orders WHERE id=?").bind(x.id).first();
+   const row=await env.DB.prepare("SELECT id,user_id,status,items_json,notes FROM orders WHERE id=?").bind(x.id).first();
    if(!row)return json({error:"Order not found."},404);
    const current=({enquiry:"placed",fulfilled:"delivered"}[row.status]||row.status||"placed");
    if(current===x.status)return json({ok:true,status:current});
@@ -431,6 +434,7 @@ export async function onRequest({request,env}) {
    }
    details.order_tracking=x.status;
    await env.DB.prepare("UPDATE orders SET status=?,notes=? WHERE id=?").bind(x.status,JSON.stringify(details),x.id).run();
+   await ensurePhase7(env.DB);await logPatientAudit(env.DB,user.id,"order_status_"+x.status,row.user_id,"order_id="+x.id);
    return json({ok:true,status:x.status,inventory_deducted:!!details.inventory_deducted});
   }
   return json({error:"Not found."},404);
