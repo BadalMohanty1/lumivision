@@ -40,6 +40,13 @@ async function ensurePhase7(DB){
 async function logPatientAudit(DB,actor,action,target,details=""){
  await DB.prepare("INSERT INTO patient_audit_logs(id,actor_user_id,action,target_user_id,details) VALUES(?,?,?,?,?)").bind(id(),actor,action,target||null,String(details).slice(0,300)).run();
 }
+async function ensureBilling(DB){
+ await DB.prepare("CREATE TABLE IF NOT EXISTS billing_invoices (id TEXT PRIMARY KEY,patient_user_id TEXT,customer_name TEXT NOT NULL,customer_email TEXT,customer_phone TEXT,items_json TEXT NOT NULL,subtotal INTEGER NOT NULL,discount_amount INTEGER NOT NULL DEFAULT 0,tax_amount INTEGER NOT NULL DEFAULT 0,total_amount INTEGER NOT NULL,paid_amount INTEGER NOT NULL DEFAULT 0,payment_status TEXT NOT NULL DEFAULT 'unpaid' CHECK(payment_status IN ('unpaid','partial','paid')),notes TEXT,created_by TEXT NOT NULL,created_at TEXT NOT NULL DEFAULT (datetime('now')),updated_at TEXT NOT NULL DEFAULT (datetime('now')))" ).run();
+ await DB.prepare("CREATE INDEX IF NOT EXISTS billing_invoice_date_idx ON billing_invoices(created_at DESC)").run();
+ await DB.prepare("CREATE INDEX IF NOT EXISTS billing_invoice_patient_idx ON billing_invoices(patient_user_id,created_at DESC)").run();
+ await DB.prepare("CREATE TABLE IF NOT EXISTS billing_payments (id TEXT PRIMARY KEY,invoice_id TEXT NOT NULL REFERENCES billing_invoices(id),amount INTEGER NOT NULL CHECK(amount>0),payment_method TEXT NOT NULL CHECK(payment_method IN ('cash','upi','card','bank_transfer','other')),reference TEXT,received_by TEXT NOT NULL,created_at TEXT NOT NULL DEFAULT (datetime('now')))" ).run();
+ await DB.prepare("CREATE INDEX IF NOT EXISTS billing_payment_invoice_idx ON billing_payments(invoice_id,created_at DESC)").run();
+}
 async function ensurePhase8(DB){
  await DB.prepare("CREATE TABLE IF NOT EXISTS patient_notifications (id TEXT PRIMARY KEY,patient_user_id TEXT NOT NULL,notification_type TEXT NOT NULL,recipient_phone TEXT NOT NULL,related_id TEXT,provider_message_id TEXT,status TEXT NOT NULL,error TEXT,sent_by TEXT NOT NULL,created_at TEXT NOT NULL DEFAULT (datetime('now')))").run();
  await DB.prepare("CREATE INDEX IF NOT EXISTS patient_notifications_patient_date ON patient_notifications(patient_user_id,created_at DESC)").run();
@@ -164,6 +171,52 @@ export async function onRequest({request,env}) {
    return new Response(JSON.stringify({ok:true}),{headers:{"content-type":"application/json","cache-control":"no-store","set-cookie": cookie("",0)}});
   }
   const user=await requireAuth(request,env);
+  if(path==="/api/billing/invoices"&&method==="GET"){
+   if(!user)return json({error:"Please sign in."},401);
+   await ensureBilling(env.DB);
+   const rows=user.role==="admin"?await env.DB.prepare("SELECT i.*,u.name AS account_name FROM billing_invoices i LEFT JOIN users u ON u.id=i.patient_user_id ORDER BY i.created_at DESC LIMIT 300").all():await env.DB.prepare("SELECT * FROM billing_invoices WHERE patient_user_id=? ORDER BY created_at DESC LIMIT 100").bind(user.id).all();
+   return json({invoices:rows.results});
+  }
+  if(path==="/api/admin/billing/invoices"&&method==="POST"){
+   if(!user||user.role!=="admin")return json({error:"Administrator access required."},403);
+   await ensureBilling(env.DB);
+   const x=await body(request);
+   if(!x||typeof x.customer_name!=="string"||x.customer_name.trim().length<2||x.customer_name.length>120||!(x.customer_email===undefined||x.customer_email===""||typeof x.customer_email==="string"&&validEmail(x.customer_email))||typeof (x.customer_phone||"")!=="string"||(x.customer_phone||"").length>30||!Array.isArray(x.items)||x.items.length<1||x.items.length>20||typeof (x.payment_reference||"")!=="string")return json({error:"Enter customer details and at least one valid bill item."},400);
+   const items=[];
+   for(const v of x.items){if(!v||typeof v.name!=="string"||!v.name.trim()||v.name.length>120||!Number.isInteger(v.quantity)||v.quantity<1||v.quantity>100||!Number.isInteger(v.unit_price)||v.unit_price<0||v.unit_price>1000000)return json({error:"Each bill item needs a name, whole-number quantity and non-negative unit price."},400);items.push({name:v.name.trim(),quantity:v.quantity,unit_price:v.unit_price,line_total:v.quantity*v.unit_price});}
+   const subtotal=items.reduce((s,v)=>s+v.line_total,0),discount=Number(x.discount_amount||0),tax=Number(x.tax_amount||0);
+   if(!Number.isSafeInteger(subtotal)||!Number.isInteger(discount)||!Number.isInteger(tax)||discount<0||discount>subtotal||tax<0||tax>1000000)return json({error:"Check discount and tax amounts. Enter whole rupee amounts."},400);
+   const total=subtotal-discount+tax,initial=Number(x.initial_payment||0),methods=["cash","upi","card","bank_transfer","other"];
+   if(!Number.isInteger(initial)||initial<0||initial>total||!methods.includes(x.payment_method||"cash")||typeof (x.notes||"")!=="string"||(x.notes||"").length>500)return json({error:"Check initial payment, payment method and notes."},400);
+   let patient=null;const email=(x.customer_email||"").trim().toLowerCase();
+   if(email){patient=await env.DB.prepare("SELECT id,name,email,phone FROM users WHERE email=? AND role='customer'").bind(email).first();if(!patient)return json({error:"No registered customer account matches this email. Remove the email for a walk-in customer or check it."},404);}
+   const invoiceId="LV-"+Date.now().toString(36).toUpperCase()+"-"+id().slice(0,6).toUpperCase(),status=initial===total?"paid":initial>0?"partial":"unpaid";
+   await env.DB.prepare("INSERT INTO billing_invoices(id,patient_user_id,customer_name,customer_email,customer_phone,items_json,subtotal,discount_amount,tax_amount,total_amount,paid_amount,payment_status,notes,created_by) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)").bind(invoiceId,patient?.id||null,x.customer_name.trim(),email||null,(x.customer_phone||"").trim()||null,JSON.stringify(items),subtotal,discount,tax,total,initial,status,(x.notes||"").trim()||null,user.id).run();
+   if(initial>0)await env.DB.prepare("INSERT INTO billing_payments(id,invoice_id,amount,payment_method,reference,received_by) VALUES(?,?,?,?,?,?)").bind(id(),invoiceId,initial,x.payment_method||"cash",(x.payment_reference||"").slice(0,100)||null,user.id).run();
+   await ensurePhase7(env.DB);if(patient)await logPatientAudit(env.DB,user.id,"billing_invoice_created",patient.id,"invoice_id="+invoiceId);
+   return json({ok:true,invoice_id:invoiceId,total_amount:total,paid_amount:initial,balance_amount:total-initial,payment_status:status},201);
+  }
+  if(path==="/api/admin/billing/payment"&&method==="POST"){
+   if(!user||user.role!=="admin")return json({error:"Administrator access required."},403);
+   await ensureBilling(env.DB);
+   const x=await body(request),methods=["cash","upi","card","bank_transfer","other"];
+   if(!x||typeof x.invoice_id!=="string"||!Number.isInteger(x.amount)||x.amount<1||!methods.includes(x.payment_method)||typeof (x.reference||"")!=="string"||(x.reference||"").length>100)return json({error:"Enter a valid payment amount and method."},400);
+   const invoice=await env.DB.prepare("SELECT id,total_amount,paid_amount FROM billing_invoices WHERE id=?").bind(x.invoice_id).first();
+   if(!invoice)return json({error:"Invoice not found."},404);
+   const balance=invoice.total_amount-invoice.paid_amount;if(x.amount>balance)return json({error:"Payment exceeds the outstanding balance of ₹"+balance+"."},409);
+   await env.DB.prepare("INSERT INTO billing_payments(id,invoice_id,amount,payment_method,reference,received_by) VALUES(?,?,?,?,?,?)").bind(id(),invoice.id,x.amount,x.payment_method,(x.reference||"").trim()||null,user.id).run();
+   const paid=invoice.paid_amount+x.amount,status=paid===invoice.total_amount?"paid":"partial";
+   await env.DB.prepare("UPDATE billing_invoices SET paid_amount=?,payment_status=?,updated_at=datetime('now') WHERE id=?").bind(paid,status,invoice.id).run();
+   return json({ok:true,paid_amount:paid,balance_amount:invoice.total_amount-paid,payment_status:status});
+  }
+  if(path==="/api/admin/billing/summary"&&method==="GET"){
+   if(!user||user.role!=="admin")return json({error:"Administrator access required."},403);
+   await ensureBilling(env.DB);
+   const from=url.searchParams.get("from")||new Date().toISOString().slice(0,10),to=url.searchParams.get("to")||from;
+   if(!/^\d{4}-\d{2}-\d{2}$/.test(from)||!/^\d{4}-\d{2}-\d{2}$/.test(to)||from>to)return json({error:"Choose a valid date range."},400);
+   const [totals,payments]=await Promise.all([env.DB.prepare("SELECT COUNT(*) AS invoice_count,COALESCE(SUM(total_amount),0) AS billed,COALESCE(SUM(paid_amount),0) AS collected,COALESCE(SUM(total_amount-paid_amount),0) AS outstanding FROM billing_invoices WHERE date(created_at)>=? AND date(created_at)<=?").bind(from,to).first(),env.DB.prepare("SELECT p.payment_method,COALESCE(SUM(p.amount),0) AS amount,COUNT(*) AS transactions FROM billing_payments p JOIN billing_invoices i ON i.id=p.invoice_id WHERE date(p.created_at)>=? AND date(p.created_at)<=? GROUP BY p.payment_method").bind(from,to).all()]);
+   return json({from,to,summary:totals,payments:payments.results});
+  }
   if(path==="/api/patient-records"&&(method==="GET"||method==="POST")){
    if(!user)return json({error:"Please sign in."},401);
    await ensurePatientRecords(env.DB);await ensurePhase7(env.DB);
