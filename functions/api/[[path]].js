@@ -208,6 +208,13 @@ async function handleRequest({request,env}) {
    return new Response(JSON.stringify({ok:true}),{headers:{"content-type":"application/json","cache-control":"no-store","set-cookie": cookie("",0)}});
   }
   const user=await requireAuth(request,env);
+  if(path==="/api/admin/backups"&&method==="GET"){
+   if(!user||user.role!=="admin")return json({error:"Administrator access required."},403);
+   if(!env.BACKUPS)return json({error:"Backup storage is not connected. Configure the private BACKUPS R2 binding."},503);
+   const page=await env.BACKUPS.list({prefix:"lumivision/",limit:30});
+   const backups=(page.objects||[]).map(o=>({key:o.key,uploaded:o.uploaded?.toISOString?.()||null,size:o.size,format:o.customMetadata?.format||"Encrypted D1 backup",encryption:o.customMetadata?.encryption||"AES-256-GCM",sha256:o.customMetadata?.sha256||null,plain_bytes:Number(o.customMetadata?.plainBytes||0)}));
+   return json({backups,truncated:!!page.truncated,retention_days:30});
+  }
   if(path==="/api/admin/security-events"&&method==="GET"){
    if(!user||user.role!=="admin")return json({error:"Administrator access required."},403);
    await ensureSecurity(env.DB);
