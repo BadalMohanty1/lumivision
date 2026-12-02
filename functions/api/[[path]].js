@@ -65,6 +65,18 @@ async function ensurePhase7(DB){
 async function logPatientAudit(DB,actor,action,target,details=""){
  await DB.prepare("INSERT INTO patient_audit_logs(id,actor_user_id,action,target_user_id,details) VALUES(?,?,?,?,?)").bind(id(),actor,action,target||null,String(details).slice(0,300)).run();
 }
+async function ensureLoyalty(DB){
+ await DB.prepare("CREATE TABLE IF NOT EXISTS loyalty_transactions (id TEXT PRIMARY KEY,customer_user_id TEXT NOT NULL,points INTEGER NOT NULL,transaction_type TEXT NOT NULL CHECK(transaction_type IN ('earned','redeemed','adjustment')),reference_type TEXT,reference_id TEXT,description TEXT NOT NULL,created_by TEXT,created_at TEXT NOT NULL DEFAULT (datetime('now')))").run();
+ await DB.prepare("CREATE INDEX IF NOT EXISTS loyalty_customer_date_idx ON loyalty_transactions(customer_user_id,created_at DESC)").run();
+ await DB.prepare("CREATE UNIQUE INDEX IF NOT EXISTS loyalty_invoice_award_once ON loyalty_transactions(reference_type,reference_id,transaction_type) WHERE reference_type='invoice' AND transaction_type='earned'").run();
+}
+function loyaltyTier(points){return points>=2500?'Platinum':points>=1000?'Gold':points>=250?'Silver':'Member'}
+async function awardInvoicePoints(DB,invoice,actor){
+ if(!invoice?.patient_user_id||Number(invoice.paid_amount)<Number(invoice.total_amount))return 0;
+ const points=Math.floor(Number(invoice.total_amount)/100);if(points<1)return 0;
+ const result=await DB.prepare("INSERT OR IGNORE INTO loyalty_transactions(id,customer_user_id,points,transaction_type,reference_type,reference_id,description,created_by) VALUES(?,?,?,'earned','invoice',?,?,?)").bind(id(),invoice.patient_user_id,points,invoice.id,'Points earned on fully paid invoice '+invoice.id,actor).run();
+ return result.meta?.changes?points:0;
+}
 async function ensureBilling(DB){
  await DB.prepare("CREATE TABLE IF NOT EXISTS billing_invoices (id TEXT PRIMARY KEY,patient_user_id TEXT,customer_name TEXT NOT NULL,customer_email TEXT,customer_phone TEXT,items_json TEXT NOT NULL,subtotal INTEGER NOT NULL,discount_amount INTEGER NOT NULL DEFAULT 0,tax_amount INTEGER NOT NULL DEFAULT 0,total_amount INTEGER NOT NULL,paid_amount INTEGER NOT NULL DEFAULT 0,payment_status TEXT NOT NULL DEFAULT 'unpaid' CHECK(payment_status IN ('unpaid','partial','paid')),notes TEXT,created_by TEXT NOT NULL,created_at TEXT NOT NULL DEFAULT (datetime('now')),updated_at TEXT NOT NULL DEFAULT (datetime('now')))" ).run();
  await DB.prepare("CREATE INDEX IF NOT EXISTS billing_invoice_date_idx ON billing_invoices(created_at DESC)").run();
@@ -215,6 +227,26 @@ async function handleRequest({request,env}) {
    const backups=(page.objects||[]).map(o=>({key:o.key,uploaded:o.uploaded?.toISOString?.()||null,size:o.size,format:o.customMetadata?.format||"Encrypted D1 backup",encryption:o.customMetadata?.encryption||"AES-256-GCM",sha256:o.customMetadata?.sha256||null,plain_bytes:Number(o.customMetadata?.plainBytes||0)}));
    return json({backups,truncated:!!page.truncated,retention_days:30});
   }
+  if(path==="/api/loyalty"&&method==="GET"){
+   if(!user)return json({error:"Please sign in."},401);
+   await ensureLoyalty(env.DB);
+   const [summary,history]=await Promise.all([env.DB.prepare("SELECT COALESCE(SUM(points),0) AS balance,COALESCE(SUM(CASE WHEN points>0 THEN points ELSE 0 END),0) AS earned,COALESCE(SUM(CASE WHEN points<0 THEN -points ELSE 0 END),0) AS redeemed FROM loyalty_transactions WHERE customer_user_id=?").bind(user.id).first(),env.DB.prepare("SELECT points,transaction_type,description,created_at FROM loyalty_transactions WHERE customer_user_id=? ORDER BY created_at DESC LIMIT 50").bind(user.id).all()]);
+   const balance=Number(summary.balance||0);return json({balance,earned:Number(summary.earned||0),redeemed:Number(summary.redeemed||0),tier:loyaltyTier(balance),points_per_100_rupees:1,history:history.results||[]});
+  }
+  if(path==="/api/admin/loyalty"&&method==="GET"){
+   if(!user||user.role!=="admin")return json({error:"Administrator access required."},403);await ensureLoyalty(env.DB);
+   const q=(url.searchParams.get("q")||"").trim().slice(0,100),like="%"+q+"%";
+   const rows=await env.DB.prepare("SELECT u.id,u.name,u.email,u.phone,COALESCE(SUM(t.points),0) AS points,COALESCE(SUM(CASE WHEN t.points>0 THEN t.points ELSE 0 END),0) AS earned,COALESCE(SUM(CASE WHEN t.points<0 THEN -t.points ELSE 0 END),0) AS redeemed FROM users u LEFT JOIN loyalty_transactions t ON t.customer_user_id=u.id WHERE u.role='customer' AND (?='' OR u.name LIKE ? OR u.email LIKE ? OR COALESCE(u.phone,'') LIKE ?) GROUP BY u.id ORDER BY points DESC,u.name LIMIT 100").bind(q,like,like,like).all();
+   return json({customers:(rows.results||[]).map(r=>({...r,tier:loyaltyTier(Number(r.points||0))}))});
+  }
+  if(path==="/api/admin/loyalty/adjust"&&method==="POST"){
+   if(!user||user.role!=="admin")return json({error:"Administrator access required."},403);await ensureLoyalty(env.DB);const x=await body(request);
+   if(!x||typeof x.customer_email!=="string"||!validEmail(x.customer_email)||!Number.isInteger(x.points)||x.points===0||Math.abs(x.points)>10000||typeof x.description!=="string"||x.description.trim().length<3||x.description.length>160||!["adjustment","redeemed"].includes(x.transaction_type))return json({error:"Enter a registered customer email, valid points and a short reason."},400);
+   const patient=await env.DB.prepare("SELECT id FROM users WHERE email=? AND role='customer'").bind(x.customer_email.trim().toLowerCase()).first();if(!patient)return json({error:"Registered customer not found."},404);
+   const current=await env.DB.prepare("SELECT COALESCE(SUM(points),0) AS balance FROM loyalty_transactions WHERE customer_user_id=?").bind(patient.id).first();if(Number(current.balance||0)+x.points<0)return json({error:"Redemption exceeds the customer's available points."},409);
+   if((x.transaction_type==="redeemed"&&x.points>=0)||(x.transaction_type==="adjustment"&&x.points===0))return json({error:"Redemptions must be negative points; adjustments may add or remove points."},400);
+   await env.DB.prepare("INSERT INTO loyalty_transactions(id,customer_user_id,points,transaction_type,description,created_by) VALUES(?,?,?,?,?,?)").bind(id(),patient.id,x.points,x.transaction_type,x.description.trim(),user.id).run();const balance=Number(current.balance||0)+x.points;return json({ok:true,balance,tier:loyaltyTier(balance)});
+  }
   if(path==="/api/admin/security-events"&&method==="GET"){
    if(!user||user.role!=="admin")return json({error:"Administrator access required."},403);
    await ensureSecurity(env.DB);
@@ -244,6 +276,7 @@ async function handleRequest({request,env}) {
    const invoiceId="LV-"+Date.now().toString(36).toUpperCase()+"-"+id().slice(0,6).toUpperCase(),status=initial===total?"paid":initial>0?"partial":"unpaid";
    await env.DB.prepare("INSERT INTO billing_invoices(id,patient_user_id,customer_name,customer_email,customer_phone,items_json,subtotal,discount_amount,tax_amount,total_amount,paid_amount,payment_status,notes,created_by) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)").bind(invoiceId,patient?.id||null,x.customer_name.trim(),email||null,(x.customer_phone||"").trim()||null,JSON.stringify(items),subtotal,discount,tax,total,initial,status,(x.notes||"").trim()||null,user.id).run();
    if(initial>0)await env.DB.prepare("INSERT INTO billing_payments(id,invoice_id,amount,payment_method,reference,received_by) VALUES(?,?,?,?,?,?)").bind(id(),invoiceId,initial,x.payment_method||"cash",(x.payment_reference||"").slice(0,100)||null,user.id).run();
+   if(patient&&status==="paid"){await ensureLoyalty(env.DB);await awardInvoicePoints(env.DB,{id:invoiceId,patient_user_id:patient.id,total_amount:total,paid_amount:initial},user.id);}
    await ensurePhase7(env.DB);if(patient)await logPatientAudit(env.DB,user.id,"billing_invoice_created",patient.id,"invoice_id="+invoiceId);
    return json({ok:true,invoice_id:invoiceId,total_amount:total,paid_amount:initial,balance_amount:total-initial,payment_status:status},201);
   }
@@ -258,6 +291,7 @@ async function handleRequest({request,env}) {
    await env.DB.prepare("INSERT INTO billing_payments(id,invoice_id,amount,payment_method,reference,received_by) VALUES(?,?,?,?,?,?)").bind(id(),invoice.id,x.amount,x.payment_method,(x.reference||"").trim()||null,user.id).run();
    const paid=invoice.paid_amount+x.amount,status=paid===invoice.total_amount?"paid":"partial";
    await env.DB.prepare("UPDATE billing_invoices SET paid_amount=?,payment_status=?,updated_at=datetime('now') WHERE id=?").bind(paid,status,invoice.id).run();
+   if(status==="paid"){const full=await env.DB.prepare("SELECT id,patient_user_id,total_amount,paid_amount FROM billing_invoices WHERE id=?").bind(invoice.id).first();if(full?.patient_user_id){await ensureLoyalty(env.DB);await awardInvoicePoints(env.DB,full,user.id);}}
    return json({ok:true,paid_amount:paid,balance_amount:invoice.total_amount-paid,payment_status:status});
   }
   if(path==="/api/admin/billing/summary"&&method==="GET"){
