@@ -187,6 +187,7 @@ export async function onRequest({request,env}) {
    const subtotal=items.reduce((s,v)=>s+v.line_total,0),discount=Number(x.discount_amount||0),tax=Number(x.tax_amount||0);
    if(!Number.isSafeInteger(subtotal)||!Number.isInteger(discount)||!Number.isInteger(tax)||discount<0||discount>subtotal||tax<0||tax>1000000)return json({error:"Check discount and tax amounts. Enter whole rupee amounts."},400);
    const total=subtotal-discount+tax,initial=Number(x.initial_payment||0),methods=["cash","upi","card","bank_transfer","other"];
+   if(!Number.isSafeInteger(total)||total<1)return json({error:"Invoice total must be at least ₹1."},400);
    if(!Number.isInteger(initial)||initial<0||initial>total||!methods.includes(x.payment_method||"cash")||typeof (x.notes||"")!=="string"||(x.notes||"").length>500)return json({error:"Check initial payment, payment method and notes."},400);
    let patient=null;const email=(x.customer_email||"").trim().toLowerCase();
    if(email){patient=await env.DB.prepare("SELECT id,name,email,phone FROM users WHERE email=? AND role='customer'").bind(email).first();if(!patient)return json({error:"No registered customer account matches this email. Remove the email for a walk-in customer or check it."},404);}
