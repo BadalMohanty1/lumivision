@@ -95,5 +95,5 @@ export async function onRequest({request,env}) {
    if(user.role!=="admin")return json({error:"Administrator access required."},403);const x=await body(request);if(!x?.id||!["enquiry","confirmed","fulfilled","cancelled"].includes(x.status))return json({error:"Invalid status."},400);await env.DB.prepare("UPDATE orders SET status=? WHERE id=?").bind(x.status,x.id).run();return json({ok:true});
   }
   return json({error:"Not found."},404);
- }catch(e){console.error("LUMIVISION API request failed",path,e);return json({error:"The request could not be completed. Please retry. If this persists, check the API health endpoint."},500)}
+ }catch(e){console.error("LUMIVISION API request failed",path,e);const detail=String(e?.message||"Unknown server error").replace(/[\\r\\n]/g," ").slice(0,220);return json({error:"Server error: "+detail},500)}
 }
