@@ -32,3 +32,49 @@ Authentication is implemented in Cloudflare Pages Functions. Passwords are PBKDF
 - The catalogue's order flow records an **order enquiry**, not an online payment or confirmed sale. Payment processing, stock control, delivery management and automated WhatsApp notifications are not implemented.
 - Guests can still browse the catalogue and send appointment/order enquiries through WhatsApp.
 - Keep D1 data private. Do not publish database credentials, session tokens or customer records.
+
+
+## Phase 13 — encrypted D1 backup and recovery
+
+The repository includes a separate scheduled Cloudflare Worker at `backup-worker.js`. It uses the D1 `DB` binding's native SQL dump, encrypts the dump with AES-256-GCM, verifies the encrypted payload before upload, and stores it in a private R2 bucket. Backups older than 30 days are removed by the scheduled Worker. The Pages admin panel lists backup metadata; it does not expose backup contents or provide a one-click restore.
+
+### One-time setup
+
+1. In Cloudflare R2, create a **private** bucket, for example `lumivision-backups`. Do not enable public access or publish an R2.dev URL.
+2. In **Workers & Pages**, create a separate Worker named `lumivision-backup-worker`. Deploy the contents of `backup-worker.js` as its Worker entry point.
+3. In that Worker’s **Settings → Bindings**, add:
+   - D1 database binding: variable `DB` → the existing `lumivision-db`.
+   - R2 bucket binding: variable `BACKUPS` → `lumivision-backups`.
+4. Add Worker secret `BACKUP_ENCRYPTION_KEY`. Generate a unique random secret of at least 32 characters and store it in a password manager. Do not commit it, send it in chat, or reuse a website password. Losing this secret makes encrypted backups unrecoverable.
+5. Add a **Cron Trigger** to the backup Worker: `0 20 * * *` (daily at 20:00 UTC / 01:30 IST the following day).
+6. In the existing Pages project `lumivision`, add an R2 bucket binding:
+   - Variable name: `BACKUPS`
+   - Bucket: `lumivision-backups`
+   This binding is used only by the administrator backup-history API. It does not need the encryption secret.
+7. Redeploy the Pages project after adding the binding. The administrator can then open **Phase 13 · Backup & Recovery** in the account dashboard and refresh the backup inventory.
+
+### Restore procedure (manual, controlled)
+
+1. Pause writes to the live site if practical. Create a separate temporary D1 database for recovery testing.
+2. Download one `.sql.aes` object from the private R2 bucket using an authorized Cloudflare account. Never put it in a public folder.
+3. On a trusted computer with Node.js installed, set the same `BACKUP_ENCRYPTION_KEY` securely in the environment and run:
+   ```sh
+   BACKUP_ENCRYPTION_KEY='your-secret' node scripts/decrypt-backup.mjs ./backup.sql.aes ./restored.sql
+   ```
+   The script refuses to overwrite an existing output file. Avoid shell history for secrets; use a secure environment-variable manager instead.
+4. Restore the decrypted SQL to the **test** D1 database using Wrangler:
+   ```sh
+   npx wrangler d1 execute lumivision-restore-test --remote --file=./restored.sql
+   ```
+   Wrangler must be authenticated and the test database must be configured/available to that account. Verify customer counts, appointments, orders, clinical records and invoices in the test database before considering production recovery.
+5. Only perform a production restore after a separate reviewed recovery plan and a verified backup. A restore can overwrite current database state; it is intentionally not exposed as a website button.
+6. Securely remove local decrypted SQL after the recovery exercise. Preserve the encryption secret separately.
+
+### Operational limitations
+
+- The Worker must be deployed, bound to the correct D1/R2 resources, given the encryption secret, and assigned its Cron Trigger before scheduled backups actually run.
+- A backup inventory entry proves an encrypted object was uploaded, not that a production restore has succeeded. Perform a test restore periodically.
+- D1 dump size/runtime and account limits apply. Monitor Worker logs and R2 storage. The backup worker logs failures but this first version does not send email/SMS alerts.
+- The Pages admin panel needs its own `BACKUPS` R2 binding to display the inventory.
+- Backups contain sensitive account and patient data. Keep the bucket private, limit Cloudflare account access, protect the encryption secret, and never share decrypted dumps.
+- The backup Worker does not change or delete live D1 records. Its 30-day cleanup deletes only old objects under the `lumivision/` prefix in the backup bucket.
