@@ -13,6 +13,30 @@ function getCookie(req,name){return (req.headers.get("Cookie")||"").split(";").m
 async function body(req){try{return await req.json()}catch{return null}}
 function validEmail(s){return typeof s==="string"&&s.length<=254&&/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s)}
 function sameOrigin(req){const origin=req.headers.get("Origin");return !origin||origin===new URL(req.url).origin}
+async function ensureSecurity(DB){
+ await DB.prepare("CREATE TABLE IF NOT EXISTS security_events (id TEXT PRIMARY KEY,event_type TEXT NOT NULL,ip_hash TEXT NOT NULL,subject_hash TEXT NOT NULL,created_at TEXT NOT NULL DEFAULT (datetime('now')))").run();
+ await DB.prepare("CREATE INDEX IF NOT EXISTS security_events_ip_time ON security_events(ip_hash,event_type,created_at)").run();
+ await DB.prepare("CREATE INDEX IF NOT EXISTS security_events_subject_time ON security_events(subject_hash,event_type,created_at)").run();
+}
+async function securityKeys(request,subject=""){
+ const ip=request.headers.get("CF-Connecting-IP")||"unknown";
+ return {ipHash:await hash("lv-ip:"+ip),subjectHash:await hash("lv-subject:"+String(subject||"").trim().toLowerCase())};
+}
+async function securityCount(DB,column,value,eventType,minutes){
+ const row=await DB.prepare("SELECT COUNT(*) AS n FROM security_events WHERE "+column+"=? AND event_type=? AND created_at>datetime('now',?)").bind(value,eventType,"-"+minutes+" minutes").first();
+ return Number(row?.n||0);
+}
+async function securityEvent(DB,request,eventType,subject=""){
+ const k=await securityKeys(request,subject);
+ await DB.prepare("INSERT INTO security_events(id,event_type,ip_hash,subject_hash) VALUES(?,?,?,?)").bind(id(),eventType,k.ipHash,k.subjectHash).run();
+}
+async function securityRateLimited(DB,request,eventType,subject,ipLimit,subjectLimit,minutes){
+ const k=await securityKeys(request,subject);
+ const ipCount=await securityCount(DB,"ip_hash",k.ipHash,eventType,minutes);
+ const subjectCount=subject?await securityCount(DB,"subject_hash",k.subjectHash,eventType,minutes):0;
+ return ipCount>=ipLimit||subjectCount>=subjectLimit;
+}
+
 async function patientCryptoKey(secret){
  if(!secret)throw new Error("Patient record encryption is not configured. Add PATIENT_RECORDS_KEY as a Cloudflare secret.");
  const raw=await crypto.subtle.digest("SHA-256",enc.encode(secret));
@@ -70,7 +94,7 @@ async function ensureProducts(DB){
 }
 async function auth(req,env){const token=getCookie(req,"lv_session");if(!token)return null;const th=await hash(token);const row=await env.DB.prepare("SELECT u.id,u.email,u.name,u.phone,u.role FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND s.expires_at>datetime('now')").bind(th).first();return row||null}
 async function requireAuth(req,env){const user=await auth(req,env);return user}
-export async function onRequest({request,env}) {
+async function handleRequest({request,env}) {
  if(!env.DB)return json({error:"Authentication database is not connected yet. Please finish the Cloudflare D1 setup."},503);
  const url=new URL(request.url), path=url.pathname.replace(/\/$/,""), method=request.method;
  if(!path.startsWith("/api/"))return new Response("Not found",{status:404});
@@ -92,6 +116,9 @@ export async function onRequest({request,env}) {
    return json({ok:true});
   }
   if(path==="/api/forgot-password"&&method==="POST"){
+   await ensureSecurity(env.DB);
+   if(await securityRateLimited(env.DB,request,"password_reset_request","",5,5,60))return json({error:"Too many password reset requests. Please try again later."},429);
+   await securityEvent(env.DB,request,"password_reset_request");
    const x=await body(request);if(!x||!validEmail(x.email))return json({error:"Enter a valid email address."},400);
    if(!env.RESEND_API_KEY||!env.RESEND_FROM_EMAIL)return json({error:"Password recovery email is not configured yet. Please contact LUMIVISION for account assistance."},503);
    await env.DB.prepare("CREATE TABLE IF NOT EXISTS password_resets (id TEXT PRIMARY KEY,user_id TEXT NOT NULL,token_hash TEXT NOT NULL UNIQUE,expires_at TEXT NOT NULL,used_at TEXT,created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)").run();
@@ -110,6 +137,9 @@ export async function onRequest({request,env}) {
    return json({ok:true,message:"If an account exists for that email, password reset instructions have been sent."});
   }
   if(path==="/api/reset-password"&&method==="POST"){
+   await ensureSecurity(env.DB);
+   if(await securityRateLimited(env.DB,request,"password_reset_attempt","",8,8,60))return json({error:"Too many password reset attempts. Please try again later."},429);
+   await securityEvent(env.DB,request,"password_reset_attempt");
    const x=await body(request);if(!x||typeof x.token!=="string"||typeof x.password!=="string"||x.password.length<10||x.password.length>128)return json({error:"Use a valid reset link and a password of at least 10 characters."},400);
    await env.DB.prepare("CREATE TABLE IF NOT EXISTS password_resets (id TEXT PRIMARY KEY,user_id TEXT NOT NULL,token_hash TEXT NOT NULL UNIQUE,expires_at TEXT NOT NULL,used_at TEXT,created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)").run();
    const tokenHash=await hash(x.token),r=await env.DB.prepare("SELECT id,user_id FROM password_resets WHERE token_hash=? AND used_at IS NULL AND expires_at>datetime('now')").bind(tokenHash).first();
@@ -142,6 +172,9 @@ export async function onRequest({request,env}) {
  }
  try {
   if(path==="/api/register"&&method==="POST"){
+   await ensureSecurity(env.DB);
+   if(await securityRateLimited(env.DB,request,"register_attempt","",5,5,60))return json({error:"Too many account creation attempts. Please try again later."},429);
+   await securityEvent(env.DB,request,"register_attempt");
    const x=await body(request);
    if(!x||!validEmail(x.email)||typeof x.password!=="string"||x.password.length<10||x.password.length>128||typeof x.name!=="string"||x.name.trim().length<2||x.name.length>100)return json({error:"Enter your name, a valid email and a password of at least 10 characters."},400);
    const email=x.email.trim().toLowerCase();
@@ -159,10 +192,13 @@ export async function onRequest({request,env}) {
    return new Response(JSON.stringify({user:{id:uid,email,name:x.name.trim(),role}}),{headers:{"content-type":"application/json","cache-control":"no-store","set-cookie":cookie(token,1209600)}});
   }
   if(path==="/api/login"&&method==="POST"){
+   await ensureSecurity(env.DB);
    const x=await body(request);if(!x||!validEmail(x.email)||typeof x.password!=="string")return json({error:"Enter your email and password."},400);
-   const u=await env.DB.prepare("SELECT id,email,name,phone,role,password_hash,password_salt FROM users WHERE email=?").bind(x.email.trim().toLowerCase()).first();
+   const loginEmail=x.email.trim().toLowerCase();
+   if(await securityRateLimited(env.DB,request,"login_failed",loginEmail,12,8,15))return json({error:"Too many unsuccessful sign-in attempts. Please wait 15 minutes before trying again."},429);
+   const u=await env.DB.prepare("SELECT id,email,name,phone,role,password_hash,password_salt FROM users WHERE email=?").bind(loginEmail).first();
    const candidate=u?await passwordHash(x.password,u.password_salt):"";
-   if(!u||candidate!==u.password_hash)return json({error:"Email or password is incorrect."},401);
+   if(!u||candidate!==u.password_hash){await securityEvent(env.DB,request,"login_failed",loginEmail);return json({error:"Email or password is incorrect."},401);}
    const token=id(),th=await hash(token);await env.DB.prepare("INSERT INTO sessions(token_hash,user_id,expires_at) VALUES(?,?,datetime('now','+14 days'))").bind(th,u.id).run();
    return new Response(JSON.stringify({user:{id:u.id,email:u.email,name:u.name,phone:u.phone,role:u.role}}),{headers:{"content-type":"application/json","cache-control":"no-store","set-cookie":cookie(token,1209600)}});
   }
@@ -171,6 +207,12 @@ export async function onRequest({request,env}) {
    return new Response(JSON.stringify({ok:true}),{headers:{"content-type":"application/json","cache-control":"no-store","set-cookie": cookie("",0)}});
   }
   const user=await requireAuth(request,env);
+  if(path==="/api/admin/security-events"&&method==="GET"){
+   if(!user||user.role!=="admin")return json({error:"Administrator access required."},403);
+   await ensureSecurity(env.DB);
+   const rows=await env.DB.prepare("SELECT event_type,created_at FROM security_events ORDER BY created_at DESC LIMIT 100").all();
+   return json({events:rows.results||[]});
+  }
   if(path==="/api/billing/invoices"&&method==="GET"){
    if(!user)return json({error:"Please sign in."},401);
    await ensureBilling(env.DB);
@@ -547,4 +589,16 @@ export async function onRequest({request,env}) {
   }
   return json({error:"Not found."},404);
  }catch(e){console.error("LUMIVISION API request failed",path,e);const detail=String(e?.message||"Unknown server error").replace(/[\\r\\n]/g," ").slice(0,220);return json({error:"Server error: "+detail},500)}
+}
+
+export async function onRequest(context){
+ const response=await handleRequest(context);
+ const headers=new Headers(response.headers);
+ headers.set("X-Content-Type-Options","nosniff");
+ headers.set("X-Frame-Options","DENY");
+ headers.set("Referrer-Policy","strict-origin-when-cross-origin");
+ headers.set("Permissions-Policy","camera=(), microphone=(), geolocation=()");
+ headers.set("Cross-Origin-Opener-Policy","same-origin");
+ headers.set("Cache-Control","no-store");
+ return new Response(response.body,{status:response.status,statusText:response.statusText,headers});
 }
