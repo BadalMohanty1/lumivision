@@ -66,6 +66,8 @@ async function logPatientAudit(DB,actor,action,target,details=""){
  await DB.prepare("INSERT INTO patient_audit_logs(id,actor_user_id,action,target_user_id,details) VALUES(?,?,?,?,?)").bind(id(),actor,action,target||null,String(details).slice(0,300)).run();
 }
 async function ensureLoyalty(DB){
+ await DB.prepare("CREATE TABLE IF NOT EXISTS loyalty_memberships (customer_user_id TEXT PRIMARY KEY REFERENCES users(id),status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active','withdrawn')),enrolled_at TEXT NOT NULL DEFAULT (datetime('now')),updated_at TEXT NOT NULL DEFAULT (datetime('now')))").run();
+
  await DB.prepare("CREATE TABLE IF NOT EXISTS loyalty_transactions (id TEXT PRIMARY KEY,customer_user_id TEXT NOT NULL,points INTEGER NOT NULL,transaction_type TEXT NOT NULL CHECK(transaction_type IN ('earned','redeemed','adjustment')),reference_type TEXT,reference_id TEXT,description TEXT NOT NULL,created_by TEXT,created_at TEXT NOT NULL DEFAULT (datetime('now')))").run();
  await DB.prepare("CREATE INDEX IF NOT EXISTS loyalty_customer_date_idx ON loyalty_transactions(customer_user_id,created_at DESC)").run();
  await DB.prepare("CREATE UNIQUE INDEX IF NOT EXISTS loyalty_invoice_award_once ON loyalty_transactions(reference_type,reference_id,transaction_type) WHERE reference_type='invoice' AND transaction_type='earned'").run();
@@ -73,6 +75,7 @@ async function ensureLoyalty(DB){
 function loyaltyTier(points){return points>=2500?'Platinum':points>=1000?'Gold':points>=250?'Silver':'Member'}
 async function awardInvoicePoints(DB,invoice,actor){
  if(!invoice?.patient_user_id||Number(invoice.paid_amount)<Number(invoice.total_amount))return 0;
+ const member=await DB.prepare("SELECT status FROM loyalty_memberships WHERE customer_user_id=?").bind(invoice.patient_user_id).first();if(member?.status!=="active")return 0;
  const points=Math.floor(Number(invoice.total_amount)/100);if(points<1)return 0;
  const result=await DB.prepare("INSERT OR IGNORE INTO loyalty_transactions(id,customer_user_id,points,transaction_type,reference_type,reference_id,description,created_by) VALUES(?,?,?,'earned','invoice',?,?,?)").bind(id(),invoice.patient_user_id,points,invoice.id,'Points earned on fully paid invoice '+invoice.id,actor).run();
  return result.meta?.changes?points:0;
@@ -230,8 +233,19 @@ async function handleRequest({request,env}) {
   if(path==="/api/loyalty"&&method==="GET"){
    if(!user)return json({error:"Please sign in."},401);
    await ensureLoyalty(env.DB);
+   const membership=await env.DB.prepare("SELECT status,enrolled_at FROM loyalty_memberships WHERE customer_user_id=?").bind(user.id).first();
    const [summary,history]=await Promise.all([env.DB.prepare("SELECT COALESCE(SUM(points),0) AS balance,COALESCE(SUM(CASE WHEN points>0 THEN points ELSE 0 END),0) AS earned,COALESCE(SUM(CASE WHEN points<0 THEN -points ELSE 0 END),0) AS redeemed FROM loyalty_transactions WHERE customer_user_id=?").bind(user.id).first(),env.DB.prepare("SELECT points,transaction_type,description,created_at FROM loyalty_transactions WHERE customer_user_id=? ORDER BY created_at DESC LIMIT 50").bind(user.id).all()]);
-   const balance=Number(summary.balance||0);return json({balance,earned:Number(summary.earned||0),redeemed:Number(summary.redeemed||0),tier:loyaltyTier(balance),points_per_100_rupees:1,history:history.results||[]});
+   const balance=Number(summary.balance||0);return json({enrolled:membership?.status==="active",enrolled_at:membership?.enrolled_at||null,balance,earned:Number(summary.earned||0),redeemed:Number(summary.redeemed||0),tier:loyaltyTier(balance),points_per_100_rupees:1,history:history.results||[]});
+  }
+  if(path==="/api/loyalty/join"&&method==="POST"){
+   if(!user)return json({error:"Please sign in."},401);await ensureLoyalty(env.DB);
+   await env.DB.prepare("INSERT INTO loyalty_memberships(customer_user_id,status) VALUES(?,'active') ON CONFLICT(customer_user_id) DO UPDATE SET status='active',updated_at=datetime('now')").bind(user.id).run();
+   return json({ok:true,enrolled:true});
+  }
+  if(path==="/api/loyalty/leave"&&method==="POST"){
+   if(!user)return json({error:"Please sign in."},401);await ensureLoyalty(env.DB);
+   await env.DB.prepare("INSERT INTO loyalty_memberships(customer_user_id,status) VALUES(?,'withdrawn') ON CONFLICT(customer_user_id) DO UPDATE SET status='withdrawn',updated_at=datetime('now')").bind(user.id).run();
+   return json({ok:true,enrolled:false});
   }
   if(path==="/api/admin/loyalty"&&method==="GET"){
    if(!user||user.role!=="admin")return json({error:"Administrator access required."},403);await ensureLoyalty(env.DB);
