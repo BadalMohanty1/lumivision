@@ -78,3 +78,25 @@ The repository includes a separate scheduled Cloudflare Worker at `backup-worker
 - The Pages admin panel needs its own `BACKUPS` R2 binding to display the inventory.
 - Backups contain sensitive account and patient data. Keep the bucket private, limit Cloudflare account access, protect the encryption secret, and never share decrypted dumps.
 - The backup Worker does not change or delete live D1 records. Its 30-day cleanup deletes only old objects under the `lumivision/` prefix in the backup bucket.
+
+
+## Phase 20 — customer loyalty and membership
+
+The loyalty module is opt-in. Signed-in customers can join or leave from **My LUMIVISION Rewards**. Only enrolled customers earn points. A linked clinic invoice earns 1 point per ₹100 of invoice total when it becomes fully paid. A unique invoice-ledger constraint prevents duplicate awards if the payment flow is retried.
+
+Membership tiers use current points balance:
+- Member: 0–249 points
+- Silver: 250–999 points
+- Gold: 1,000–2,499 points
+- Platinum: 2,500+ points
+
+Customers can see their balance, tier and transaction history. Administrators can search registered customers, view membership/enrollment status and record manual point adjustments or redemptions. Redemptions must be negative points and cannot exceed the available balance. Loyalty transactions are append-only; the module does not edit historical invoices or patient records.
+
+### Important scope and safeguards
+
+- Points are based on **fully paid clinic billing invoices** linked to a registered customer account. Walk-in invoices without a linked customer account do not earn points.
+- Enrolment is explicit; existing customers are not automatically enrolled.
+- Leaving the programme stops future awards; it does not erase historical ledger entries.
+- The current version tracks points and tiers only. Automated coupon creation, checkout discounts, referral rewards, birthday rewards, expiry rules and WhatsApp marketing campaigns are not enabled.
+- The programme does not change the invoice amount, tax calculation or payment status.
+- Test opt-in, invoice settlement, duplicate-payment retry, redemption and opt-out in a test account before using it operationally.
