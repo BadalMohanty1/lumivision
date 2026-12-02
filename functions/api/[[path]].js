@@ -186,7 +186,7 @@ export async function onRequest({request,env}) {
    await ensurePhase7(env.DB);
    const q=(url.searchParams.get("q")||"").trim().slice(0,100);
    const like="%"+q+"%";
-   const rows=await env.DB.prepare("SELECT u.id,u.name,u.email,u.phone,u.created_at,(SELECT COUNT(*) FROM patient_records pr WHERE pr.patient_user_id=u.id) AS record_count,(SELECT COUNT(*) FROM appointments ap WHERE ap.user_id=u.id) AS appointment_count FROM users u WHERE u.role='customer' AND (?='' OR u.name LIKE ? ESCAPE '\\' OR u.email LIKE ? ESCAPE '\\' OR COALESCE(u.phone,'') LIKE ? ESCAPE '\\') ORDER BY u.name LIMIT 100").bind(q,like,like,like).all();
+   const rows=await env.DB.prepare("SELECT u.id,u.name,u.email,u.phone,u.created_at,(SELECT COUNT(*) FROM patient_records pr WHERE pr.patient_user_id=u.id) AS record_count,(SELECT COUNT(*) FROM appointments ap WHERE ap.user_id=u.id) AS appointment_count FROM users u WHERE u.role='customer' AND (?='' OR u.name LIKE ? OR u.email LIKE ? OR COALESCE(u.phone,'') LIKE ?) ORDER BY u.name LIMIT 100").bind(q,like,like,like).all();
    await logPatientAudit(env.DB,user.id,"patient_directory_view",null,"query="+q);
    return json({patients:rows.results});
   }
