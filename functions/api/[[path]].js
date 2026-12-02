@@ -81,6 +81,15 @@ export async function onRequest({request,env}) {
    const items=x.items.map(i=>catalogue.find(p=>p.id===Number(i.id))).filter(Boolean);if(items.length!==x.items.length)return json({error:"One or more products are not recognised."},400);
    const total=items.reduce((s,p)=>s+p.price,0),oid=id();await env.DB.prepare("INSERT INTO orders(id,user_id,items_json,total_amount,notes) VALUES(?,?,?,?,?)").bind(oid,user.id,JSON.stringify(items),total,typeof x.notes==="string"?x.notes.slice(0,500):null).run();return json({ok:true,id:oid,total},201);
   }
+
+  if(path==="/api/orders/payment-reference"&&method==="PATCH"){
+   const x=await body(request);if(!x||typeof x.id!=="string"||typeof x.reference!=="string"||x.reference.trim().length<6||x.reference.length>100)return json({error:"Enter a valid UPI transaction reference."},400);
+   const row=await env.DB.prepare("SELECT id,notes FROM orders WHERE id=? AND user_id=?").bind(x.id,user.id).first();if(!row)return json({error:"Order not found."},404);
+   let details={};try{details=JSON.parse(row.notes||"{}")}catch{}
+   if(details.payment_method!=="UPI")return json({error:"This order is not a UPI order."},400);
+   details.payment_reference=x.reference.trim();details.payment_status="reference_submitted";
+   await env.DB.prepare("UPDATE orders SET notes=? WHERE id=? AND user_id=?").bind(JSON.stringify(details),x.id,user.id).run();return json({ok:true});
+  }
   if(path==="/api/wishlist"&&method==="GET"){const rows=await env.DB.prepare("SELECT product_id FROM wishlist WHERE user_id=? ORDER BY created_at DESC").bind(user.id).all();return json({items:rows.results.map(r=>r.product_id)});}
   if(path==="/api/wishlist"&&method==="POST"){
    const x=await body(request);const pid=Number(x?.product_id);if(!Number.isInteger(pid)||pid<1||pid>6)return json({error:"Unknown catalogue item."},400);await env.DB.prepare("INSERT OR IGNORE INTO wishlist(user_id,product_id) VALUES(?,?)").bind(user.id,pid).run();return json({ok:true});
