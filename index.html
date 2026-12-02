@@ -115,4 +115,6 @@ document.getElementById('product-category').addEventListener('change',renderProd
 document.getElementById('product-shape').addEventListener('change',renderProducts);
 document.getElementById('send-cart').addEventListener('click',()=>{if(!bag.length){alert('Your shopping bag is empty. Add a sample frame first.');return}window.open('https://wa.me/919348528182?text='+orderText(bag),'_blank')});
 renderProducts();
-document.getElementById('booking').addEventListener('submit',function(e){e.preventDefault();const n='919348528182';const v=id=>document.getElementById(id).value||'Not specified';const msg='Appointment request - LUMIVISION Eye & Vision Care%0AName: '+encodeURIComponent(v('name'))+'%0APhone: '+encodeURIComponent(v('phone'))+'%0AService: '+encodeURIComponent(v('service'))+'%0APreferred date: '+encodeURIComponent(v('date'))+'%0ANotes: '+encodeURIComponent(v('message'));window.open('https://wa.me/'+n+'?text='+msg,'_blank')});</script></body></html>
+document.getElementById('booking').addEventListener('submit',function(e){e.preventDefault();const n='919348528182';const v=id=>document.getElementById(id).value||'Not specified';const msg='Appointment request - LUMIVISION Eye & Vision Care%0AName: '+encodeURIComponent(v('name'))+'%0APhone: '+encodeURIComponent(v('phone'))+'%0AService: '+encodeURIComponent(v('service'))+'%0APreferred date: '+encodeURIComponent(v('date'))+'%0ANotes: '+encodeURIComponent(v('message'));window.open('https://wa.me/'+n+'?text='+msg,'_blank')});</script>
+<!-- LUMIVISION luxury storefront release: 2026-12-03 -->
+</body></html>
