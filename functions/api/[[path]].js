@@ -36,6 +36,35 @@ export async function onRequest({request,env}) {
    }
    return json({ok:true});
   }
+  if(path==="/api/forgot-password"&&method==="POST"){
+   const x=await body(request);if(!x||!validEmail(x.email))return json({error:"Enter a valid email address."},400);
+   if(!env.RESEND_API_KEY||!env.RESEND_FROM_EMAIL)return json({error:"Password recovery email is not configured yet. Please contact LUMIVISION for account assistance."},503);
+   await env.DB.prepare("CREATE TABLE IF NOT EXISTS password_resets (id TEXT PRIMARY KEY,user_id TEXT NOT NULL,token_hash TEXT NOT NULL UNIQUE,expires_at TEXT NOT NULL,used_at TEXT,created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)").run();
+   const email=x.email.trim().toLowerCase(),u=await env.DB.prepare("SELECT id,email FROM users WHERE email=?").bind(email).first();
+   if(u){
+    const recent=await env.DB.prepare("SELECT COUNT(*) AS n FROM password_resets WHERE user_id=? AND created_at>datetime('now','-15 minutes')").bind(u.id).first();
+    if(Number(recent?.n||0)<3){
+     const token=id()+id(),tokenHash=await hash(token),rid=id();
+     await env.DB.prepare("UPDATE password_resets SET used_at=datetime('now') WHERE user_id=? AND used_at IS NULL").bind(u.id).run();
+     await env.DB.prepare("INSERT INTO password_resets(id,user_id,token_hash,expires_at) VALUES(?,?,?,datetime('now','+30 minutes'))").bind(rid,u.id,tokenHash).run();
+     const resetUrl=new URL("/",request.url);resetUrl.searchParams.set("reset_token",token);
+     const mail=await fetch("https://api.resend.com/emails",{method:"POST",headers:{"authorization":"Bearer "+env.RESEND_API_KEY,"content-type":"application/json"},body:JSON.stringify({from:env.RESEND_FROM_EMAIL,to:[u.email],subject:"Reset your LUMIVISION account password",html:"<p>We received a request to reset your LUMIVISION password.</p><p><a href=\""+resetUrl.toString()+"\">Reset my password</a></p><p>This link expires in 30 minutes and can be used once. If you did not request this, ignore this email.</p>"})});
+     if(!mail.ok){console.error("Password reset email failed",await mail.text());await env.DB.prepare("DELETE FROM password_resets WHERE id=?").bind(rid).run();return json({error:"We could not send the reset email. Please try later or contact LUMIVISION."},502)}
+    }
+   }
+   return json({ok:true,message:"If an account exists for that email, password reset instructions have been sent."});
+  }
+  if(path==="/api/reset-password"&&method==="POST"){
+   const x=await body(request);if(!x||typeof x.token!=="string"||typeof x.password!=="string"||x.password.length<10||x.password.length>128)return json({error:"Use a valid reset link and a password of at least 10 characters."},400);
+   await env.DB.prepare("CREATE TABLE IF NOT EXISTS password_resets (id TEXT PRIMARY KEY,user_id TEXT NOT NULL,token_hash TEXT NOT NULL UNIQUE,expires_at TEXT NOT NULL,used_at TEXT,created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)").run();
+   const tokenHash=await hash(x.token),r=await env.DB.prepare("SELECT id,user_id FROM password_resets WHERE token_hash=? AND used_at IS NULL AND expires_at>datetime('now')").bind(tokenHash).first();
+   if(!r)return json({error:"This password reset link is invalid or expired. Request a new one."},400);
+   const salt=id(),pass=await passwordHash(x.password,salt);
+   await env.DB.prepare("UPDATE users SET password_hash=?,password_salt=? WHERE id=?").bind(pass,salt,r.user_id).run();
+   await env.DB.prepare("UPDATE password_resets SET used_at=datetime('now') WHERE user_id=? AND used_at IS NULL").bind(r.user_id).run();
+   await env.DB.prepare("DELETE FROM sessions WHERE user_id=?").bind(r.user_id).run();
+   return json({ok:true,message:"Password updated. Please sign in with your new password."});
+  }
  if(path==="/api/health"&&method==="GET"){
   try{
    const tables=await env.DB.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name IN ('users','sessions','appointments','orders','wishlist') ORDER BY name").all();
@@ -115,6 +144,16 @@ export async function onRequest({request,env}) {
    details.payment_status="captured";details.razorpay_payment_id=x.razorpay_payment_id;details.razorpay_verified_at=new Date().toISOString();
    await env.DB.prepare("UPDATE orders SET notes=? WHERE id=? AND user_id=?").bind(JSON.stringify(details),row.id,user.id).run();
    return json({ok:true,payment_status:"captured",order_id:row.id});
+  }
+  if(path==="/api/change-password"&&method==="POST"){
+   const x=await body(request);if(!x||typeof x.current_password!=="string"||typeof x.new_password!=="string"||x.new_password.length<10||x.new_password.length>128)return json({error:"Enter your current password and a new password of at least 10 characters."},400);
+   const u=await env.DB.prepare("SELECT password_hash,password_salt FROM users WHERE id=?").bind(user.id).first();
+   const candidate=await passwordHash(x.current_password,u.password_salt);
+   if(candidate!==u.password_hash)return json({error:"Current password is incorrect."},401);
+   const salt=id(),pass=await passwordHash(x.new_password,salt);
+   await env.DB.prepare("UPDATE users SET password_hash=?,password_salt=? WHERE id=?").bind(pass,salt,user.id).run();
+   await env.DB.prepare("DELETE FROM sessions WHERE user_id=? AND token_hash<>?").bind(user.id,await hash(getCookie(request,"lv_session"))).run();
+   return json({ok:true,message:"Password changed successfully."});
   }
   if(path==="/api/profile"&&method==="PATCH"){
    const x=await body(request);if(!x||typeof x.name!=="string"||x.name.trim().length<2||x.name.length>100||!(x.phone===null||typeof x.phone==="string")||(x.phone&&x.phone.length>30))return json({error:"Check your name and phone number."},400);
