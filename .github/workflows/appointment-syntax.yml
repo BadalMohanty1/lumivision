@@ -15,6 +15,8 @@ jobs:
         run: node --input-type=module --check < 'functions/api/[[path]].js'
       - name: Check scheduled reminder Worker syntax
         run: node --input-type=module --check < appointment-reminder-worker.js
+      - name: Run Lumivision regression tests
+        run: node --test tests/*.test.mjs
       - name: Check inline website scripts
         run: |
           python - <<'PY'
