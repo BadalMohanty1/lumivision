@@ -581,6 +581,47 @@ header .brand .wordmark-lumivision{
 }
 </style>
 
+
+<style id="lumivision-services-tile-layout">
+/* Clinical services follow the same soft editorial tile language as eyewear discovery */
+#services{background:#fffefa!important;padding:54px 0 62px!important;border-bottom:1px solid #e8ece5}
+#services .head{text-align:left!important;max-width:760px;margin:0 0 24px!important}
+#services .head .eyebrow{color:#b18b45}
+#services .head h2{font:clamp(30px,4vw,42px)/1.14 Georgia,serif!important;color:#173b35!important;margin:7px 0 12px!important}
+#services .head p{color:#66766c!important;font-size:15px;line-height:1.7;max-width:680px}
+#services .cards{display:grid!important;grid-template-columns:repeat(3,minmax(0,1fr))!important;gap:14px!important}
+#services .card{min-height:178px!important;padding:19px!important;background:#f2f6f0!important;border:1px solid #e0e8df!important;border-radius:7px!important;display:flex;flex-direction:column;align-items:flex-start;justify-content:flex-start;gap:8px;box-shadow:none!important;transition:transform .2s,border-color .2s}
+#services .card:before{content:"◉";width:44px;height:44px;flex:0 0 44px;border-radius:50%;display:grid;place-items:center;background:#e0ebe2;color:#174e49;font-size:22px;margin-bottom:3px}
+#services .card:nth-child(2){background:#f7f3e9!important}
+#services .card:nth-child(2):before{content:"◇";background:#efe5cf;color:#8e6c35}
+#services .card:nth-child(3){background:#eef3f5!important}
+#services .card:nth-child(3):before{content:"✳";background:#dfe9ec;color:#426d76}
+#services .card:nth-child(4){background:#f5f1f4!important}
+#services .card:nth-child(4):before{content:"◌";background:#eadfe9;color:#80617d}
+#services .card:nth-child(5){background:#f1f5ef!important}
+#services .card:nth-child(5):before{content:"◎";background:#e0ebe2;color:#416b58}
+#services .card:nth-child(6){background:#f7f3e9!important}
+#services .card:nth-child(6):before{content:"＋";background:#efe5cf;color:#8e6c35}
+#services .card h3{font:21px/1.18 Georgia,serif!important;color:#173b35!important;margin:0!important}
+#services .card p{font-size:12px!important;line-height:1.55!important;color:#66786d!important;margin:0!important}
+#services .card:hover{transform:translateY(-2px);border-color:#c7b58f!important}
+@media(max-width:760px){
+ #services{padding:42px 0 48px!important}
+ #services .head{margin:0 0 20px!important;padding:0!important}
+ #services .head h2{font-size:clamp(29px,8vw,36px)!important;max-width:560px}
+ #services .head p{font-size:14px;line-height:1.65}
+ #services .cards{grid-template-columns:repeat(2,minmax(0,1fr))!important;gap:10px!important}
+ #services .card{min-height:166px!important;padding:15px!important;gap:8px}
+ #services .card:before{width:40px;height:40px;flex-basis:40px;font-size:20px}
+ #services .card h3{font-size:17px!important;line-height:1.2!important}
+ #services .card p{font-size:11px!important;line-height:1.5!important}
+}
+@media(max-width:360px){
+ #services .cards{grid-template-columns:1fr!important}
+ #services .card{min-height:0!important}
+}
+</style>
+
 </head><body>
 <div class="announcement-bar"><div class="wrap"><span>Thoughtful eye care. Eyewear selected around your vision.</span><a href="#appointment">Book your eye check-up <span aria-hidden="true">→</span></a></div></div>
 <header class="hybrid-header"><div class="wrap">
