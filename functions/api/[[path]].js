@@ -680,7 +680,7 @@ async function handleRequest({request,env}) {
    const x=await body(request),date=String(x?.preferred_date||""),time=String(x?.preferred_time||"");
    const dateOk=validClinicDate(date)&&date>=clinicDateIST(),timeOk=clinicSlots().includes(time);
    const patientName=typeof x?.patient_name==="string"?x.patient_name.trim():"",patientPhone=typeof x?.patient_phone==="string"?x.patient_phone.trim():"",patientEmail=typeof x?.patient_email==="string"?x.patient_email.trim().toLowerCase():"",age=Number(x?.patient_age),gender=String(x?.patient_gender||"");
-   if(!x||typeof x.service!=="string"||!x.service.trim()||x.service.length>120||!dateOk||!timeOk||patientName.length<2||patientName.length>100||!/^[+0-9()\\s-]{10,20}$/.test(patientPhone)||!validEmail(patientEmail)||!Number.isInteger(age)||age<0||age>120||!["Male","Female","Other","Prefer not to say"].includes(gender)||typeof (x.notes||"")!=="string"||(x.notes||"").length>1000||x.consent!==true)return json({error:"Complete the patient details, valid contact information, preferred date and time, and consent."},400);
+   if(!x||typeof x.service!=="string"||!x.service.trim()||x.service.length>120||!dateOk||!timeOk||patientName.length<2||patientName.length>100||!(patientPhone.length>=10&&patientPhone.length<=20&&[...patientPhone].every(ch=>"0123456789+()- ".includes(ch))&&[...patientPhone].filter(ch=>ch>="0"&&ch<="9").length>=10)||!validEmail(patientEmail)||!Number.isInteger(age)||age<0||age>120||!["Male","Female","Other","Prefer not to say"].includes(gender)||typeof (x.notes||"")!=="string"||(x.notes||"").length>1000||x.consent!==true)return json({error:"Complete the patient details, valid contact information, preferred date and time, and consent."},400);
    const blocked=await env.DB.prepare("SELECT id FROM appointment_slot_blocks WHERE slot_date=? AND slot_time=?").bind(date,time).first();
    if(blocked)return json({error:"This time slot is blocked by the clinic. Please choose another available time."},409);
    const duplicate=await env.DB.prepare("SELECT id FROM appointments WHERE preferred_date=? AND preferred_time=? AND status IN ('requested','confirmed') LIMIT 1").bind(date,time).first();
@@ -725,6 +725,17 @@ async function handleRequest({request,env}) {
   }
   if(path==="/api/wishlist"&&method==="DELETE"){
    const pid=Number(url.searchParams.get("product_id"));if(!Number.isInteger(pid))return json({error:"Invalid item."},400);await env.DB.prepare("DELETE FROM wishlist WHERE user_id=? AND product_id=?").bind(user.id,pid).run();return json({ok:true});
+  }
+  if(path==="/api/admin/appointment-health"&&method==="GET"){
+   if(!user||user.role!=="admin")return json({error:"Administrator access required."},403);
+   await ensureAppointmentDetails(env.DB);await ensureAppointmentSlotGuard(env.DB);
+   const [active,conflicts,blocks,index]=await Promise.all([
+    env.DB.prepare("SELECT COUNT(*) AS n FROM appointments WHERE status IN ('requested','confirmed')").first(),
+    env.DB.prepare("SELECT COUNT(*) AS n FROM (SELECT preferred_date,preferred_time FROM appointments WHERE status IN ('requested','confirmed') AND preferred_date IS NOT NULL AND preferred_time IS NOT NULL GROUP BY preferred_date,preferred_time HAVING COUNT(*)>1)").first(),
+    env.DB.prepare("SELECT COUNT(*) AS n FROM appointment_slot_blocks WHERE slot_date>=?").bind(clinicDateIST()).first(),
+    env.DB.prepare("SELECT name FROM sqlite_master WHERE type='index' AND name='appointments_active_slot_unique'").first()
+   ]);
+   return json({database:"connected",active_appointments:Number(active?.n||0),active_slot_conflicts:Number(conflicts?.n||0),slot_guard_index:!!index,upcoming_blocked_slots:Number(blocks?.n||0),email_configured:!!(env.ADMIN_EMAIL&&env.RESEND_API_KEY&&env.RESEND_FROM_EMAIL),whatsapp_configured:!!(env.WHATSAPP_PHONE_NUMBER_ID&&env.WHATSAPP_ACCESS_TOKEN),whatsapp_template_configured:!!env.WHATSAPP_APPOINTMENT_TEMPLATE,reminder_worker_url_configured:!!env.APPOINTMENT_REMINDER_WORKER_URL,timezone:"Asia/Kolkata"});
   }
   if(path==="/api/admin/slot-blocks"&&method==="GET"){
    if(!user||user.role!=="admin")return json({error:"Administrator access required."},403);
