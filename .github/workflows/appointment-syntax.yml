@@ -1,0 +1,17 @@
+name: Appointment code syntax
+on:
+  pull_request:
+  push:
+    branches: [main]
+jobs:
+  syntax:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Check Cloudflare Pages API syntax
+        run: node --input-type=module --check < 'functions/api/[[path]].js'
+      - name: Check scheduled reminder Worker syntax
+        run: node --input-type=module --check < appointment-reminder-worker.js
