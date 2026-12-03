@@ -7,6 +7,8 @@ const makeId=()=>Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toSt
 function istDateTime(now){const d=new Date(now.getTime()+330*60000);return d.toISOString().slice(0,16).replace("T"," ")}
 function toWhatsAppPhone(value){const digits=String(value||"").replace(/[^0-9]/g,"");if(digits.length===10)return "91"+digits;if(digits.length===12&&digits.startsWith("91"))return digits;return null}
 async function ensureTables(DB){
+ const appointmentColumns=await DB.prepare("PRAGMA table_info(appointments)").all(),known=new Set(appointmentColumns.results.map(c=>c.name));
+ for(const [name,type] of [["preferred_time","TEXT"],["patient_name","TEXT"],["patient_phone","TEXT"],["patient_email","TEXT"],["patient_age","INTEGER"],["patient_gender","TEXT"]])if(!known.has(name))await DB.prepare("ALTER TABLE appointments ADD COLUMN "+name+" "+type).run();
  await DB.prepare("CREATE TABLE IF NOT EXISTS patient_consents (patient_user_id TEXT NOT NULL,consent_type TEXT NOT NULL,status TEXT NOT NULL CHECK(status IN ('granted','declined','revoked')),notes TEXT,recorded_by TEXT NOT NULL,updated_at TEXT NOT NULL DEFAULT (datetime('now')),PRIMARY KEY(patient_user_id,consent_type))").run();
  await DB.prepare("CREATE TABLE IF NOT EXISTS patient_notifications (id TEXT PRIMARY KEY,patient_user_id TEXT NOT NULL,notification_type TEXT NOT NULL,recipient_phone TEXT NOT NULL,related_id TEXT,provider_message_id TEXT,status TEXT NOT NULL,error TEXT,sent_by TEXT NOT NULL,created_at TEXT NOT NULL DEFAULT (datetime('now')))").run();
  await DB.prepare("CREATE INDEX IF NOT EXISTS patient_notifications_patient_date ON patient_notifications(patient_user_id,created_at DESC)").run();
