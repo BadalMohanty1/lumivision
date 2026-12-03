@@ -120,6 +120,8 @@ async function sendAppointmentWhatsApp(DB,env,ap,actorId,type="appointment_confi
  await ensurePhase8(DB);
  const consent=await DB.prepare("SELECT status FROM patient_consents WHERE patient_user_id=? AND consent_type='whatsapp_notifications'").bind(ap.user_id).first();
  if(consent?.status!=="granted")return {status:"skipped",reason:"WhatsApp consent not granted"};
+ const prior=await DB.prepare("SELECT id FROM patient_notifications WHERE related_id=? AND notification_type=? AND status='sent' LIMIT 1").bind(ap.id,type).first();
+ if(prior)return {status:"already_sent",reason:"This notification was already accepted by WhatsApp"};
  const phone=whatsappPhone(ap.patient_phone||ap.phone),phoneId=env.WHATSAPP_PHONE_NUMBER_ID,token=env.WHATSAPP_ACCESS_TOKEN;
  if(!phone||!phoneId||!token)return {status:"skipped",reason:"WhatsApp recipient or provider is not configured"};
  const template=type==="appointment_reminder"?(env.WHATSAPP_APPOINTMENT_REMINDER_TEMPLATE||"lumivision_appointment_reminder"):(env.WHATSAPP_APPOINTMENT_TEMPLATE||"lumivision_appointment_confirmation");
@@ -492,15 +494,17 @@ async function handleRequest({request,env}) {
    if(!patient)return json({error:"Patient account not found."},404);
    const consent=await env.DB.prepare("SELECT status FROM patient_consents WHERE patient_user_id=? AND consent_type='whatsapp_notifications'").bind(patient.id).first();
    if(!consent||consent.status!=="granted")return json({error:"WhatsApp notification consent is not recorded as granted. Obtain and record the patient's permission first."},403);
-   const to=whatsappPhone(patient.phone);if(!to)return json({error:"The patient account must have a valid Indian mobile number with 10 digits or +91 country code."},400);
-   let template="",parameters=[],relatedId=null;
+   let appointmentPhone=null,template="",parameters=[],relatedId=null;
    if(type==="appointment_confirmation"){
     const appointmentId=String(x.appointment_id||"").trim();if(!appointmentId)return json({error:"Select an appointment ID."},400);
-    const ap=await env.DB.prepare("SELECT id,service,preferred_date,preferred_time,status FROM appointments WHERE id=? AND user_id=?").bind(appointmentId,patient.id).first();
+    const ap=await env.DB.prepare("SELECT id,service,preferred_date,preferred_time,status,patient_phone,patient_name FROM appointments WHERE id=? AND user_id=?").bind(appointmentId,patient.id).first();
     if(!ap)return json({error:"Appointment not found for this patient."},404);
     if(ap.status!=="confirmed")return json({error:"Confirm the appointment in the admin dashboard before sending its confirmation."},409);
+    const prior=await env.DB.prepare("SELECT id FROM patient_notifications WHERE related_id=? AND notification_type='appointment_confirmation' AND status='sent' LIMIT 1").bind(ap.id).first();
+    if(prior)return json({error:"An appointment confirmation has already been sent for this booking."},409);
+    appointmentPhone=ap.patient_phone;
     template=env.WHATSAPP_APPOINTMENT_TEMPLATE||"lumivision_appointment_confirmation";
-    parameters=[patient.name,ap.service,ap.preferred_date,ap.preferred_time||"As discussed"].map(text=>({type:"text",text:String(text).slice(0,200)}));relatedId=ap.id;
+    parameters=[ap.patient_name||patient.name,ap.service,ap.preferred_date,ap.preferred_time||"As discussed"].map(text=>({type:"text",text:String(text).slice(0,200)}));relatedId=ap.id;
    }else{
     const followDate=String(x.follow_up_date||"");if(!/^\d{4}-\d{2}-\d{2}$/.test(followDate))return json({error:"Enter a valid follow-up date."},400);
     await ensurePatientRecords(env.DB);if(!env.PATIENT_RECORDS_KEY)return json({error:"Clinical record encryption key is not configured."},503);
@@ -510,6 +514,8 @@ async function handleRequest({request,env}) {
     template=env.WHATSAPP_FOLLOWUP_TEMPLATE||"lumivision_follow_up_reminder";
     parameters=[patient.name,followDate].map(text=>({type:"text",text:String(text).slice(0,200)}));relatedId=matched.id;
    }
+   const to=whatsappPhone(appointmentPhone||patient.phone);
+   if(!to)return json({error:"The patient or appointment must have a valid Indian mobile number with 10 digits or +91 country code."},400);
    const phoneId=env.WHATSAPP_PHONE_NUMBER_ID,token=env.WHATSAPP_ACCESS_TOKEN;
    if(!phoneId||!token)return json({error:"WhatsApp is not configured. Add WHATSAPP_PHONE_NUMBER_ID and WHATSAPP_ACCESS_TOKEN in Cloudflare secrets/variables."},503);
    const version=String(env.WHATSAPP_GRAPH_VERSION||"v26.0").replace(/[^a-zA-Z0-9.]/g,"");
@@ -773,6 +779,7 @@ async function handleRequest({request,env}) {
    await ensureAppointmentDetails(env.DB);await ensureAppointmentSlotGuard(env.DB);
    const ap=await env.DB.prepare("SELECT a.*,u.email,u.phone FROM appointments a JOIN users u ON u.id=a.user_id WHERE a.id=?").bind(x.id).first();
    if(!ap)return json({error:"Appointment not found."},404);
+   if(ap.status===x.status)return json({ok:true,no_change:true,email_notification:"not_needed",whatsapp_notification:"not_needed"});
    let result;
    if(x.status==="confirmed"){
     result=await env.DB.prepare("UPDATE appointments SET status='confirmed' WHERE id=? AND NOT EXISTS(SELECT 1 FROM appointments other WHERE other.id<>appointments.id AND other.preferred_date=appointments.preferred_date AND other.preferred_time=appointments.preferred_time AND other.status IN ('requested','confirmed'))").bind(x.id).run();
@@ -793,6 +800,7 @@ async function handleRequest({request,env}) {
    const ap=await env.DB.prepare("SELECT a.*,u.email,u.phone FROM appointments a JOIN users u ON u.id=a.user_id WHERE a.id=?").bind(x.id).first();
    if(!ap)return json({error:"Appointment not found."},404);
    if(["completed","cancelled"].includes(ap.status))return json({error:"Completed or cancelled appointments cannot be rescheduled."},409);
+   if(ap.preferred_date===date&&ap.preferred_time===time)return json({ok:true,no_change:true,email_notification:"not_needed",whatsapp_notification:"not_needed"});
    const blocked=await env.DB.prepare("SELECT id FROM appointment_slot_blocks WHERE slot_date=? AND slot_time=?").bind(date,time).first();
    if(blocked)return json({error:"The clinic has blocked this slot. Choose another time."},409);
    const result=await env.DB.prepare("UPDATE appointments SET preferred_date=?,preferred_time=? WHERE id=? AND NOT EXISTS(SELECT 1 FROM appointments other WHERE other.id<>appointments.id AND other.preferred_date=? AND other.preferred_time=? AND other.status IN ('requested','confirmed'))").bind(date,time,x.id,date,time).run();
@@ -800,7 +808,7 @@ async function handleRequest({request,env}) {
    await ensurePhase7(env.DB);await logPatientAudit(env.DB,user.id,"appointment_rescheduled",ap.user_id,"appointment_id="+x.id+"; date="+date+"; time="+time);
    const updated={...ap,preferred_date:date,preferred_time:time};
    const email=ap.status==="confirmed"?await sendAppointmentEmail(env,updated,"rescheduled"):{status:"skipped"};
-   const whatsapp=ap.status==="confirmed"?await sendAppointmentWhatsApp(env.DB,env,updated,user.id):{status:"skipped"};
+   const whatsapp=ap.status==="confirmed"?await sendAppointmentWhatsApp(env.DB,env,updated,user.id,"appointment_rescheduled"):{status:"skipped"};
    return json({ok:true,email_notification:email.status,whatsapp_notification:whatsapp.status});
   }
   if(path==="/api/admin/order-status"&&method==="PATCH"){
