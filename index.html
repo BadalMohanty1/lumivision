@@ -723,6 +723,30 @@ header .brand .wordmark-lumivision{
 }
 </style>
 
+
+<style id="lumivision-micro-service-disclosures">
+/* Smaller, quieter disclosure affordance and tighter collapsed service cards */
+#services .card .service-more{margin:2px 0 0!important}
+#services .card .service-more summary{
+  min-height:20px!important;
+  padding:0!important;
+  gap:5px!important;
+  font-size:10px!important;
+  line-height:1.2!important;
+  letter-spacing:.02em!important;
+  font-weight:600!important;
+}
+#services .card .service-more summary:after{font-size:13px!important}
+#services .card .service-more ul{font-size:11px!important;line-height:1.45!important}
+@media(max-width:760px){
+  #services .card{padding:10px 0!important}
+  #services .card .service-more{margin-top:1px!important}
+  #services .card .service-more summary{min-height:18px!important;font-size:9px!important}
+  #services .card .service-more summary:after{font-size:12px!important}
+  #services .card .service-more ul{font-size:10px!important;line-height:1.4!important}
+}
+</style>
+
 </head><body>
 <div class="announcement-bar"><div class="wrap"><span>Thoughtful eye care. Eyewear selected around your vision.</span><a href="#appointment">Book your eye check-up <span aria-hidden="true">→</span></a></div></div>
 <header class="hybrid-header"><div class="wrap">
