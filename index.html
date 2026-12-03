@@ -532,6 +532,55 @@ header .brand .wordmark-lumivision{
 @media(max-width:420px){.category-tiles{grid-template-columns:1fr 1fr}.category-tile{align-items:flex-start;flex-direction:column}.category-tile>b{display:none}#shop .product-grid{grid-template-columns:1fr}#shop .product-visual{height:210px}}
 @media(prefers-reduced-motion:reduce){.category-tile,.hybrid-hero .art{animation:none!important;transition:none!important}}
 </style>
+
+<style id="lumivision-mobile-layout-fix">
+/* Mobile-specific polish for the hybrid clinic + eyewear homepage */
+@media (max-width:760px){
+  header{z-index:30}
+  header nav{min-height:68px!important;height:auto!important;padding:8px 0;gap:8px}
+  header .brand{gap:9px;font-size:12px;letter-spacing:.12em}
+  header .brand small{font-size:8px;letter-spacing:.18em}
+  header .brand .mark{width:40px;height:40px;flex:0 0 40px}
+  header .account-nav{min-width:0!important;padding:10px 12px!important}
+  .hybrid-hero{padding:28px 0 30px!important}
+  .hybrid-hero .hero-grid{grid-template-columns:minmax(0,1fr)!important;gap:22px!important}
+  .hybrid-hero .hero-copy{padding:4px 0 0}
+  .hybrid-hero .hero h1,.hybrid-hero h1{font-size:clamp(39px,10.5vw,56px)!important;line-height:1.22!important;margin:14px 0 16px!important;overflow-wrap:anywhere}
+  .hybrid-hero p{font-size:15px!important;line-height:1.75!important}
+  .hybrid-hero .hero-actions{gap:14px!important}
+  .hybrid-hero .hero-proof{gap:8px 14px;margin-top:20px}
+  .hybrid-hero .art{height:clamp(260px,78vw,360px)!important;min-height:0!important}
+  /* The legacy campaign pseudo-caption duplicated and collided with the live caption. */
+  .hybrid-hero .art:after{content:none!important;display:none!important}
+  .hybrid-hero .art:before{font-size:8px!important;top:15px!important;left:15px!important}
+  .hybrid-hero .hero-image-caption{left:18px!important;right:18px!important;bottom:18px!important;gap:6px!important}
+  .hybrid-hero .hero-image-caption strong{font-size:clamp(25px,7vw,34px)!important;line-height:1.08!important;max-width:90%}
+  .category-discovery{padding:32px 0 38px!important}
+  .category-heading{align-items:flex-end!important}
+  .category-heading h2{font-size:29px!important}
+  #services{padding:58px 0!important}
+  #services .head{padding:0 8px;margin-bottom:30px}
+  #services .head h2{font-size:clamp(32px,8.5vw,42px)!important;line-height:1.12}
+  #services .head p{font-size:15px;line-height:1.75}
+  #services .cards{grid-template-columns:minmax(0,1fr)!important;gap:14px!important}
+  #services .card{padding:22px!important}
+  body{padding-bottom:calc(78px + env(safe-area-inset-bottom))!important}
+  .contact-float{left:12px!important;right:12px!important;bottom:calc(10px + env(safe-area-inset-bottom))!important;gap:8px!important;z-index:40}
+  .contact-float a{min-width:0;min-height:48px!important;padding:11px 8px!important;font-size:11px!important;white-space:nowrap;letter-spacing:0}
+}
+@media(max-width:380px){
+  header .brand{font-size:10px;gap:7px}
+  header .brand small{font-size:7px}
+  header .account-nav{padding:9px 9px!important;font-size:8px!important}
+  .hybrid-hero .hero-actions{align-items:flex-start!important;flex-direction:column}
+  .hybrid-hero .hero-actions .btn{width:100%;text-align:center}
+  .contact-float a{font-size:10px!important}
+}
+@media(prefers-reduced-motion:reduce){
+  .contact-float .call-float{animation:none!important}
+}
+</style>
+
 </head><body>
 <div class="announcement-bar"><div class="wrap"><span>Thoughtful eye care. Eyewear selected around your vision.</span><a href="#appointment">Book your eye check-up <span aria-hidden="true">→</span></a></div></div>
 <header class="hybrid-header"><div class="wrap">
