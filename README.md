@@ -142,6 +142,7 @@ In the existing Pages project lumivision, configure the production environment v
 - WHATSAPP_PHONE_NUMBER_ID and WHATSAPP_ACCESS_TOKEN — Meta WhatsApp Cloud API credentials for immediate confirmation messages.
 - WHATSAPP_APPOINTMENT_TEMPLATE — approved confirmation template name (default: lumivision_appointment_confirmation).
 - WHATSAPP_GRAPH_VERSION — Graph API version (default: v26.0).
+- APPOINTMENT_REMINDER_WORKER_URL — optional full HTTPS URL to the deployed reminder Worker's /health endpoint. The admin appointment health panel will check this endpoint.
 
 The confirmation template must be approved in Meta and accept four text parameters: patient name, service, appointment date and appointment time. If email or WhatsApp configuration is missing, booking and appointment management still work; the relevant notification is reported as skipped rather than falsely reported as sent.
 
