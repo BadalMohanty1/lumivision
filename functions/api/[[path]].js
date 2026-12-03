@@ -780,6 +780,8 @@ async function handleRequest({request,env}) {
    const ap=await env.DB.prepare("SELECT a.*,u.email,u.phone FROM appointments a JOIN users u ON u.id=a.user_id WHERE a.id=?").bind(x.id).first();
    if(!ap)return json({error:"Appointment not found."},404);
    if(["completed","cancelled"].includes(ap.status))return json({error:"Completed or cancelled appointments cannot be rescheduled."},409);
+   const blocked=await env.DB.prepare("SELECT id FROM appointment_slot_blocks WHERE slot_date=? AND slot_time=?").bind(date,time).first();
+   if(blocked)return json({error:"The clinic has blocked this slot. Choose another time."},409);
    const result=await env.DB.prepare("UPDATE appointments SET preferred_date=?,preferred_time=? WHERE id=? AND NOT EXISTS(SELECT 1 FROM appointments other WHERE other.id<>appointments.id AND other.preferred_date=? AND other.preferred_time=? AND other.status IN ('requested','confirmed'))").bind(date,time,x.id,date,time).run();
    if(!result.meta?.changes)return json({error:"This time slot is already requested or confirmed. Choose another time."},409);
    await ensurePhase7(env.DB);await logPatientAudit(env.DB,user.id,"appointment_rescheduled",ap.user_id,"appointment_id="+x.id+"; date="+date+"; time="+time);
