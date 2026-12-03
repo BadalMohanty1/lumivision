@@ -12,7 +12,9 @@ CREATE TABLE IF NOT EXISTS sessions (
 CREATE INDEX IF NOT EXISTS sessions_user_idx ON sessions(user_id);
 CREATE TABLE IF NOT EXISTS appointments (
  id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
- service TEXT NOT NULL, preferred_date TEXT, notes TEXT,
+ service TEXT NOT NULL, preferred_date TEXT, preferred_time TEXT,
+ patient_name TEXT, patient_phone TEXT, patient_email TEXT, patient_age INTEGER, patient_gender TEXT,
+ notes TEXT,
  status TEXT NOT NULL DEFAULT 'requested' CHECK(status IN ('requested','confirmed','completed','cancelled')),
  created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
