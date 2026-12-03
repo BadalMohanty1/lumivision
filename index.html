@@ -659,6 +659,22 @@ header .brand .wordmark-lumivision{
 @media(prefers-reduced-motion:reduce){#services .card{transition:none!important}}
 </style>
 
+
+<style id="lumivision-expandable-service-details">
+#services .card .service-more{grid-column:1/-1;width:100%;margin-top:7px;border-top:1px solid #e7ebe5;padding-top:10px}
+#services .card .service-more summary{cursor:pointer;list-style:none;display:flex;align-items:center;justify-content:space-between;gap:12px;color:#174e49;font:600 12px/1.4 Arial,sans-serif;letter-spacing:.04em;padding:5px 0;min-height:32px}
+#services .card .service-more summary::-webkit-details-marker{display:none}
+#services .card .service-more summary:after{content:"＋";font-size:18px;color:#a98443;line-height:1}
+#services .card .service-more[open] summary:after{content:"−"}
+#services .card .service-more ul{margin:8px 0 3px;padding:0 0 0 18px;color:#596b61;font:13px/1.65 Arial,sans-serif}
+#services .card .service-more li{padding:3px 0}
+@media(max-width:760px){
+ #services .card .service-more{margin-top:5px;padding-top:8px}
+ #services .card .service-more summary{font-size:12px}
+ #services .card .service-more ul{font-size:12px;line-height:1.6}
+}
+</style>
+
 </head><body>
 <div class="announcement-bar"><div class="wrap"><span>Thoughtful eye care. Eyewear selected around your vision.</span><a href="#appointment">Book your eye check-up <span aria-hidden="true">→</span></a></div></div>
 <header class="hybrid-header"><div class="wrap">
@@ -679,12 +695,12 @@ header .brand .wordmark-lumivision{
 
 <section class="clinic-pathway"><div class="wrap clinic-pathway-inner"><div><span class="eyebrow">MORE THAN AN OPTICAL STORE</span><h2>Your vision comes first.</h2><p>Start with an eye assessment. Get clear guidance. Then choose eyewear with confidence.</p></div><a class="btn" href="#services">Explore eye care services</a></div></section>
 <section id="services"><div class="wrap"><div class="head"><div class="eyebrow">CLINICAL EYE CARE</div><h2>Vision Care Services</h2><p>Professional vision assessment and optometry-led care, with clear explanations and referral when specialist medical care is needed.</p></div><div class="cards">
-<div class="card"><h3>Comprehensive eye examination</h3><p>Vision assessment and refraction to help identify your visual needs.</p></div>
-<div class="card"><h3>Optical services</h3><p>Guidance on spectacles, lenses, frame selection and fitting.</p></div>
-<div class="card"><h3>Paediatric vision care</h3><p>Age-appropriate vision screening and assessment for children.</p></div>
-<div class="card"><h3>Contact lens consultation</h3><p>Assessment and guidance on contact lens suitability and care.</p></div>
-<div class="card"><h3>Binocular vision assessment</h3><p>Assessment of eye coordination and selected visual function concerns.</p></div>
-<div class="card"><h3>Eye health screening</h3><p>Screening to identify concerns that may need ophthalmologist referral.</p></div>
+<div class="card"><h3>Comprehensive eye examination</h3><p>Vision assessment and refraction to help identify your visual needs.</p><details class="service-more"><summary>View services</summary><ul><li>Distance and near vision assessment</li><li>Objective and subjective refraction</li><li>Spectacle prescription review</li><li>Basic binocular vision screening</li><li>Visual needs assessment for work, study and daily activities</li></ul></details></div>
+<div class="card"><h3>Optical services</h3><p>Guidance on spectacles, lenses, frame selection and fitting.</p><details class="service-more"><summary>View services</summary><ul><li>Eyeglass frame selection and styling guidance</li><li>Single-vision, bifocal and progressive lens guidance</li><li>Lens material and coating consultation</li><li>Frame fitting, adjustment and comfort check</li><li>Spectacle use and care guidance</li></ul></details></div>
+<div class="card"><h3>Paediatric vision care</h3><p>Age-appropriate vision screening and assessment for children.</p><details class="service-more"><summary>View services</summary><ul><li>Age-appropriate visual acuity screening</li><li>Refractive error assessment</li><li>Screening for squint and amblyopia risk</li><li>School vision concerns and visual habits guidance</li><li>Referral for specialist paediatric eye care when indicated</li></ul></details></div>
+<div class="card"><h3>Contact lens consultation</h3><p>Assessment and guidance on contact lens suitability and care.</p><details class="service-more"><summary>View services</summary><ul><li>Contact lens suitability assessment</li><li>Discussion of lens types and wearing schedules</li><li>Insertion, removal and handling guidance</li><li>Lens hygiene and safe-care education</li><li>Follow-up guidance for comfort and vision concerns</li></ul></details></div>
+<div class="card"><h3>Binocular vision assessment</h3><p>Assessment of eye coordination and selected visual function concerns.</p><details class="service-more"><summary>View services</summary><ul><li>Ocular alignment and eye movement assessment</li><li>Convergence and accommodation assessment</li><li>Stereopsis and depth-perception screening</li><li>Assessment of selected near-work visual symptoms</li><li>Vision therapy assessment and guidance when appropriate</li></ul></details></div>
+<div class="card"><h3>Eye health screening</h3><p>Screening to identify concerns that may need ophthalmologist referral.</p><details class="service-more"><summary>View services</summary><ul><li>External and anterior eye assessment</li><li>Pupil response screening</li><li>Eye pressure measurement when equipment and clinical indication permit</li><li>Fundus/retinal screening when equipment and clinical indication permit</li><li>Timely referral for suspected eye disease or urgent symptoms</li></ul></details></div>
 </div></div></section>
 <section id="shop"><div class="wrap">
 <div class="head"><div class="eyebrow">OPTICAL SERVICES</div><h2>Frames & Lenses</h2><p>Explore our sample eyewear catalogue and enquire about spectacle frames, prescription lenses and personalised fitting after your eye examination.</p></div>
