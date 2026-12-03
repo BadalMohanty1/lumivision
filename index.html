@@ -673,6 +673,7 @@ async function loadAppointmentHealth(){
  ['Email notifications',d.email_configured?'Configured':'Not configured'],
  ['WhatsApp confirmations',d.whatsapp_configured&&d.whatsapp_template_configured?'Configured':'Not configured'],
  ['Reminder Worker URL',d.reminder_worker_url_configured?'Configured':'Not configured'],
+ ['Reminder Worker health',d.reminder_worker_status||'Not checked'],
  ['Clinic timezone',d.timezone]
  ];host.innerHTML=items.map(([k,v])=>'<div style="display:flex;justify-content:space-between;gap:10px;border-bottom:1px solid #465044;padding:6px 0"><span>'+esc(k)+'</span><strong>'+esc(v)+'</strong></div>').join('')+'<p style="font-size:11px;color:#b8b6aa">Configuration checks only. Provider delivery and scheduled reminders require separate end-to-end tests.</p>'}
  catch(e){host.textContent='System check failed: '+e.message}
