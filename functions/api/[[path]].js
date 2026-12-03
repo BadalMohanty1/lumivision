@@ -101,6 +101,13 @@ async function ensureAppointmentTime(DB){
  const info=await DB.prepare("PRAGMA table_info(appointments)").all();
  if(!info.results.some(c=>c.name==="preferred_time"))await DB.prepare("ALTER TABLE appointments ADD COLUMN preferred_time TEXT").run();
 }
+async function ensureAppointmentDetails(DB){
+ await ensureAppointmentTime(DB);
+ const info=await DB.prepare("PRAGMA table_info(appointments)").all(),columns=new Set(info.results.map(c=>c.name));
+ for(const [name,type] of [["patient_name","TEXT"],["patient_phone","TEXT"],["patient_email","TEXT"],["patient_age","INTEGER"],["patient_gender","TEXT"]]){
+  if(!columns.has(name))await DB.prepare("ALTER TABLE appointments ADD COLUMN "+name+" "+type).run();
+ }
+}
 async function ensureProducts(DB){
  await DB.prepare("CREATE TABLE IF NOT EXISTS products (id INTEGER PRIMARY KEY AUTOINCREMENT,name TEXT NOT NULL,category TEXT NOT NULL,shape TEXT NOT NULL,material TEXT NOT NULL DEFAULT '',price INTEGER NOT NULL CHECK(price>=0),tag TEXT NOT NULL DEFAULT 'New',style TEXT NOT NULL DEFAULT 'rect',stock INTEGER NOT NULL DEFAULT 0 CHECK(stock>=0),active INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0,1)),created_at TEXT NOT NULL DEFAULT (datetime('now')),updated_at TEXT NOT NULL DEFAULT (datetime('now')))").run();
  const seeds=[[1,"Classic Rectangle","men","rectangle","TR90 · Lightweight",1299,"Bestseller","rect",0],[2,"Everyday Round","women","round","Metal · Minimal",1499,"New style","round",0],[3,"Urban Square","men","square","Acetate · Bold",1699,"Popular","square",0],[4,"Grace Cat-Eye","women","cat-eye","Acetate · Elegant",1799,"Trending","cat",0],[5,"Aviator Classic","sunglasses","aviator","Metal · UV lens option",1999,"Sun collection","aviator",0],[6,"Little Explorer","kids","rectangle","Flexible frame",999,"Kids","kids",0]];
@@ -623,14 +630,19 @@ async function handleRequest({request,env}) {
    await env.DB.prepare("UPDATE users SET name=?,phone=? WHERE id=?").bind(x.name.trim(),x.phone||null,user.id).run();return json({ok:true});
   }
   if(path==="/api/appointments"&&method==="GET"){
-   await ensureAppointmentTime(env.DB);
-   const rows=user.role==="admin"?await env.DB.prepare("SELECT a.*,u.name,u.email,u.phone FROM appointments a JOIN users u ON u.id=a.user_id ORDER BY a.created_at DESC LIMIT 200").all():await env.DB.prepare("SELECT * FROM appointments WHERE user_id=? ORDER BY created_at DESC").bind(user.id).all();return json({appointments:rows.results});
+   if(!user)return json({error:"Please sign in to view appointments."},401);
+   await ensureAppointmentDetails(env.DB);
+   const rows=user.role==="admin"?await env.DB.prepare("SELECT a.*,COALESCE(a.patient_name,u.name) AS name,COALESCE(a.patient_email,u.email) AS email,COALESCE(a.patient_phone,u.phone) AS phone FROM appointments a JOIN users u ON u.id=a.user_id ORDER BY a.created_at DESC LIMIT 200").all():await env.DB.prepare("SELECT * FROM appointments WHERE user_id=? ORDER BY created_at DESC").bind(user.id).all();return json({appointments:rows.results});
   }
   if(path==="/api/appointments"&&method==="POST"){
-   await ensureAppointmentTime(env.DB);
+   if(!user)return json({error:"Please sign in or create an account before requesting an appointment."},401);
+   await ensureAppointmentDetails(env.DB);
    const x=await body(request),dateOk=typeof x?.preferred_date==="string"&&/^\d{4}-\d{2}-\d{2}$/.test(x.preferred_date)&&x.preferred_date>=new Date().toISOString().slice(0,10),timeOk=typeof x?.preferred_time==="string"&&/^(09|10|11|12|13|14|15|16):[0-5][0-9]$/.test(x.preferred_time);
-   if(!x||typeof x.service!=="string"||!x.service.trim()||x.service.length>120||!dateOk||!timeOk||typeof (x.notes||"")!=="string"||(x.notes||"").length>1000)return json({error:"Choose a service, a valid future date and a preferred time."},400);
-   const aid=id();await env.DB.prepare("INSERT INTO appointments(id,user_id,service,preferred_date,preferred_time,notes) VALUES(?,?,?,?,?,?)").bind(aid,user.id,x.service.trim(),x.preferred_date,x.preferred_time,x.notes||null).run();return json({ok:true,id:aid,status:"requested"},201);
+   const patientName=typeof x?.patient_name==="string"?x.patient_name.trim():"",patientPhone=typeof x?.patient_phone==="string"?x.patient_phone.trim():"",patientEmail=typeof x?.patient_email==="string"?x.patient_email.trim().toLowerCase():"",age=Number(x?.patient_age),gender=String(x?.patient_gender||"");
+   if(!x||typeof x.service!=="string"||!x.service.trim()||x.service.length>120||!dateOk||!timeOk||patientName.length<2||patientName.length>100||!/^[+0-9()\s-]{10,20}$/.test(patientPhone)||!validEmail(patientEmail)||!Number.isInteger(age)||age<0||age>120||!["Male","Female","Other","Prefer not to say"].includes(gender)||typeof (x.notes||"")!=="string"||(x.notes||"").length>1000||x.consent!==true)return json({error:"Complete the patient details, valid contact information, preferred date and time, and consent."},400);
+   const duplicate=await env.DB.prepare("SELECT id FROM appointments WHERE user_id=? AND preferred_date=? AND preferred_time=? AND status IN ('requested','confirmed') LIMIT 1").bind(user.id,x.preferred_date,x.preferred_time).first();
+   if(duplicate)return json({error:"You already have an active appointment request for this date and time. Choose another time or contact the clinic."},409);
+   const aid=id();await env.DB.prepare("INSERT INTO appointments(id,user_id,service,preferred_date,preferred_time,notes,patient_name,patient_phone,patient_email,patient_age,patient_gender) VALUES(?,?,?,?,?,?,?,?,?,?,?)").bind(aid,user.id,x.service.trim(),x.preferred_date,x.preferred_time,x.notes||null,patientName,patientPhone,patientEmail,age,gender).run();return json({ok:true,id:aid,status:"requested"},201);
   }
   if(path==="/api/orders"&&method==="GET"){
    const rows=user.role==="admin"?await env.DB.prepare("SELECT o.*,u.name,u.email,u.phone FROM orders o JOIN users u ON u.id=o.user_id ORDER BY o.created_at DESC LIMIT 200").all():await env.DB.prepare("SELECT * FROM orders WHERE user_id=? ORDER BY created_at DESC").bind(user.id).all();return json({orders:rows.results});
@@ -670,6 +682,20 @@ async function handleRequest({request,env}) {
   }
   if(path==="/api/admin/appointment-status"&&method==="PATCH"){
    if(user.role!=="admin")return json({error:"Administrator access required."},403);const x=await body(request);if(!x?.id||!["requested","confirmed","completed","cancelled"].includes(x.status))return json({error:"Invalid status."},400);const ap=await env.DB.prepare("SELECT user_id FROM appointments WHERE id=?").bind(x.id).first();await env.DB.prepare("UPDATE appointments SET status=? WHERE id=?").bind(x.status,x.id).run();if(ap){await ensurePhase7(env.DB);await logPatientAudit(env.DB,user.id,"appointment_status_"+x.status,ap.user_id,"appointment_id="+x.id);}return json({ok:true});
+  }
+  if(path==="/api/admin/appointment-reschedule"&&method==="PATCH"){
+   if(!user||user.role!=="admin")return json({error:"Administrator access required."},403);
+   await ensureAppointmentDetails(env.DB);
+   const x=await body(request),dateOk=typeof x?.preferred_date==="string"&&/^\d{4}-\d{2}-\d{2}$/.test(x.preferred_date)&&x.preferred_date>=new Date().toISOString().slice(0,10),timeOk=typeof x?.preferred_time==="string"&&/^(09|10|11|12|13|14|15|16):[0-5][0-9]$/.test(x.preferred_time);
+   if(!x?.id||!dateOk||!timeOk)return json({error:"Choose a valid future date and clinic time."},400);
+   const ap=await env.DB.prepare("SELECT user_id,status FROM appointments WHERE id=?").bind(x.id).first();
+   if(!ap)return json({error:"Appointment not found."},404);
+   if(["completed","cancelled"].includes(ap.status))return json({error:"Completed or cancelled appointments cannot be rescheduled."},409);
+   const duplicate=await env.DB.prepare("SELECT id FROM appointments WHERE user_id=? AND preferred_date=? AND preferred_time=? AND status IN ('requested','confirmed') AND id<>? LIMIT 1").bind(ap.user_id,x.preferred_date,x.preferred_time,x.id).first();
+   if(duplicate)return json({error:"This patient already has another active appointment at that date and time."},409);
+   await env.DB.prepare("UPDATE appointments SET preferred_date=?,preferred_time=? WHERE id=?").bind(x.preferred_date,x.preferred_time,x.id).run();
+   await ensurePhase7(env.DB);await logPatientAudit(env.DB,user.id,"appointment_rescheduled",ap.user_id,"appointment_id="+x.id+"; date="+x.preferred_date+"; time="+x.preferred_time);
+   return json({ok:true});
   }
   if(path==="/api/admin/order-status"&&method==="PATCH"){
    if(user.role!=="admin")return json({error:"Administrator access required."},403);
