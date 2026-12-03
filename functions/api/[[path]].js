@@ -109,11 +109,13 @@ async function ensureAppointmentDetails(DB){
  }
 }
 async function ensureAppointmentSlotGuard(DB){
+ await DB.prepare("CREATE TABLE IF NOT EXISTS appointment_slot_blocks (id TEXT PRIMARY KEY,slot_date TEXT NOT NULL,slot_time TEXT NOT NULL,reason TEXT,created_by TEXT NOT NULL,created_at TEXT NOT NULL DEFAULT (datetime('now')),UNIQUE(slot_date,slot_time))").run();
  const duplicate=await DB.prepare("SELECT 1 FROM appointments WHERE status IN ('requested','confirmed') AND preferred_date IS NOT NULL AND preferred_time IS NOT NULL GROUP BY preferred_date,preferred_time HAVING COUNT(*)>1 LIMIT 1").first();
  if(!duplicate)await DB.prepare("CREATE UNIQUE INDEX IF NOT EXISTS appointments_active_slot_unique ON appointments(preferred_date,preferred_time) WHERE status IN ('requested','confirmed') AND preferred_date IS NOT NULL AND preferred_time IS NOT NULL").run();
 }
 function clinicDateIST(){return new Intl.DateTimeFormat("en-CA",{timeZone:"Asia/Kolkata",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date())}
 function clinicSlots(){return Array.from({length:8},(_,i)=>String(i+9).padStart(2,"0")+":00")}
+function validClinicDate(value){if(typeof value!=="string"||value.length!==10||value[4]!=="-"||value[7]!=="-")return false;const [y,m,d]=value.split("-").map(Number),v=new Date(Date.UTC(y,m-1,d));return v.getUTCFullYear()===y&&v.getUTCMonth()===m-1&&v.getUTCDate()===d}
 async function sendAppointmentWhatsApp(DB,env,ap,actorId,type="appointment_confirmation"){
  await ensurePhase8(DB);
  const consent=await DB.prepare("SELECT status FROM patient_consents WHERE patient_user_id=? AND consent_type='whatsapp_notifications'").bind(ap.user_id).first();
@@ -269,10 +271,10 @@ async function handleRequest({request,env}) {
   if(path==="/api/appointment-slots"&&method==="GET"){
    await ensureAppointmentDetails(env.DB);await ensureAppointmentSlotGuard(env.DB);
    const date=String(url.searchParams.get("date")||"");
-   if(date.length!==10||date[4]!=="-"||date[7]!=="-"||date<clinicDateIST())return json({error:"Choose a valid date from today onward."},400);
-   const rows=await env.DB.prepare("SELECT preferred_time,status FROM appointments WHERE preferred_date=? AND status IN ('requested','confirmed')").bind(date).all();
-   const booked=new Map(rows.results.map(r=>[r.preferred_time,r.status]));
-   const slots=clinicSlots().map(time=>{const status=booked.get(time)||"available";return {time,status,available:status==="available"}});
+   if(!validClinicDate(date)||date<clinicDateIST())return json({error:"Choose a valid date from today onward."},400);
+   const [rows,blocks]=await Promise.all([env.DB.prepare("SELECT preferred_time,status FROM appointments WHERE preferred_date=? AND status IN ('requested','confirmed')").bind(date).all(),env.DB.prepare("SELECT slot_time,reason FROM appointment_slot_blocks WHERE slot_date=?").bind(date).all()]);
+   const booked=new Map(rows.results.map(r=>[r.preferred_time,r.status])),blocked=new Map(blocks.results.map(r=>[r.slot_time,r.reason]));
+   const slots=clinicSlots().map(time=>{const status=booked.get(time)|| (blocked.has(time)?"blocked":"available");return {time,status,available:status==="available",reason:blocked.get(time)||null}});
    return json({date,timezone:"Asia/Kolkata",slots});
   }
   if(path==="/api/admin/backups"&&method==="GET"){
@@ -676,7 +678,7 @@ async function handleRequest({request,env}) {
    if(!user)return json({error:"Please sign in or create an account before requesting an appointment."},401);
    await ensureAppointmentDetails(env.DB);await ensureAppointmentSlotGuard(env.DB);
    const x=await body(request),date=String(x?.preferred_date||""),time=String(x?.preferred_time||"");
-   const dateOk=date.length===10&&date[4]==="-"&&date[7]==="-"&&date>=clinicDateIST(),timeOk=clinicSlots().includes(time);
+   const dateOk=validClinicDate(date)&&date>=clinicDateIST(),timeOk=clinicSlots().includes(time);
    const patientName=typeof x?.patient_name==="string"?x.patient_name.trim():"",patientPhone=typeof x?.patient_phone==="string"?x.patient_phone.trim():"",patientEmail=typeof x?.patient_email==="string"?x.patient_email.trim().toLowerCase():"",age=Number(x?.patient_age),gender=String(x?.patient_gender||"");
    if(!x||typeof x.service!=="string"||!x.service.trim()||x.service.length>120||!dateOk||!timeOk||patientName.length<2||patientName.length>100||!/^[+0-9()\\s-]{10,20}$/.test(patientPhone)||!validEmail(patientEmail)||!Number.isInteger(age)||age<0||age>120||!["Male","Female","Other","Prefer not to say"].includes(gender)||typeof (x.notes||"")!=="string"||(x.notes||"").length>1000||x.consent!==true)return json({error:"Complete the patient details, valid contact information, preferred date and time, and consent."},400);
    const duplicate=await env.DB.prepare("SELECT id FROM appointments WHERE preferred_date=? AND preferred_time=? AND status IN ('requested','confirmed') LIMIT 1").bind(date,time).first();
@@ -722,6 +724,34 @@ async function handleRequest({request,env}) {
   if(path==="/api/wishlist"&&method==="DELETE"){
    const pid=Number(url.searchParams.get("product_id"));if(!Number.isInteger(pid))return json({error:"Invalid item."},400);await env.DB.prepare("DELETE FROM wishlist WHERE user_id=? AND product_id=?").bind(user.id,pid).run();return json({ok:true});
   }
+  if(path==="/api/admin/slot-blocks"&&method==="GET"){
+   if(!user||user.role!=="admin")return json({error:"Administrator access required."},403);
+   await ensureAppointmentSlotGuard(env.DB);
+   const date=String(url.searchParams.get("date")||"");
+   if(date&&!validClinicDate(date))return json({error:"Invalid calendar date."},400);
+   const rows=date?await env.DB.prepare("SELECT * FROM appointment_slot_blocks WHERE slot_date=? ORDER BY slot_time").bind(date).all():await env.DB.prepare("SELECT * FROM appointment_slot_blocks WHERE slot_date>=? ORDER BY slot_date,slot_time LIMIT 300").bind(clinicDateIST()).all();
+   return json({blocks:rows.results});
+  }
+  if(path==="/api/admin/slot-block"&&method==="POST"){
+   if(!user||user.role!=="admin")return json({error:"Administrator access required."},403);
+   await ensureAppointmentSlotGuard(env.DB);
+   const x=await body(request),date=String(x?.date||""),time=String(x?.time||""),reason=String(x?.reason||"").trim();
+   if(!validClinicDate(date)||date<clinicDateIST()||!clinicSlots().includes(time)||reason.length>160)return json({error:"Choose a valid future date, clinic time and a short reason."},400);
+   const booked=await env.DB.prepare("SELECT id FROM appointments WHERE preferred_date=? AND preferred_time=? AND status IN ('requested','confirmed') LIMIT 1").bind(date,time).first();
+   if(booked)return json({error:"This slot already has a request or confirmed appointment. Resolve it before blocking."},409);
+   const blockId=id();try{await env.DB.prepare("INSERT INTO appointment_slot_blocks(id,slot_date,slot_time,reason,created_by) VALUES(?,?,?,?,?)").bind(blockId,date,time,reason||null,user.id).run()}catch(e){return json({error:"This slot is already blocked."},409)}
+   await ensurePhase7(env.DB);await logPatientAudit(env.DB,user.id,"appointment_slot_blocked",null,"date="+date+"; time="+time+"; reason="+reason);
+   return json({ok:true,id:blockId});
+  }
+  if(path==="/api/admin/slot-block"&&method==="DELETE"){
+   if(!user||user.role!=="admin")return json({error:"Administrator access required."},403);
+   const idValue=String(url.searchParams.get("id")||"");if(!idValue)return json({error:"Select a blocked slot."},400);
+   const block=await env.DB.prepare("SELECT slot_date,slot_time FROM appointment_slot_blocks WHERE id=?").bind(idValue).first();
+   if(!block)return json({error:"Blocked slot not found."},404);
+   await env.DB.prepare("DELETE FROM appointment_slot_blocks WHERE id=?").bind(idValue).run();
+   await ensurePhase7(env.DB);await logPatientAudit(env.DB,user.id,"appointment_slot_unblocked",null,"date="+block.slot_date+"; time="+block.slot_time);
+   return json({ok:true});
+  }
   if(path==="/api/admin/appointment-status"&&method==="PATCH"){
    if(!user||user.role!=="admin")return json({error:"Administrator access required."},403);
    const x=await body(request);if(!x?.id||!["requested","confirmed","completed","cancelled"].includes(x.status))return json({error:"Invalid status."},400);
@@ -743,7 +773,7 @@ async function handleRequest({request,env}) {
   if(path==="/api/admin/appointment-reschedule"&&method==="PATCH"){
    if(!user||user.role!=="admin")return json({error:"Administrator access required."},403);
    await ensureAppointmentDetails(env.DB);await ensureAppointmentSlotGuard(env.DB);
-   const x=await body(request),date=String(x?.preferred_date||""),time=String(x?.preferred_time||""),dateOk=date.length===10&&date[4]==="-"&&date[7]==="-"&&date>=clinicDateIST(),timeOk=clinicSlots().includes(time);
+   const x=await body(request),date=String(x?.preferred_date||""),time=String(x?.preferred_time||""),dateOk=validClinicDate(date)&&date>=clinicDateIST(),timeOk=clinicSlots().includes(time);
    if(!x?.id||!dateOk||!timeOk)return json({error:"Choose a valid future date and clinic time."},400);
    const ap=await env.DB.prepare("SELECT a.*,u.email,u.phone FROM appointments a JOIN users u ON u.id=a.user_id WHERE a.id=?").bind(x.id).first();
    if(!ap)return json({error:"Appointment not found."},404);
