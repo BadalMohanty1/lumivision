@@ -29,7 +29,7 @@ Authentication is implemented in Cloudflare Pages Functions. Passwords are PBKDF
 ### Current workflow boundaries
 
 - Appointment submissions are stored in the account when the customer is signed in. The existing WhatsApp appointment request remains available as a contact channel.
-- The catalogue's order flow records an **order enquiry**, not an online payment or confirmed sale. Payment processing, stock control, delivery management and automated WhatsApp notifications are not implemented.
+- The catalogue's order flow records an **order enquiry**, not an online payment or confirmed sale. Payment processing, stock control and delivery management are separate from appointment management. Appointment confirmation and reminder notifications require the Meta/Resend configuration described in Phase 31.
 - Guests can still browse the catalogue and send appointment/order enquiries through WhatsApp.
 - Keep D1 data private. Do not publish database credentials, session tokens or customer records.
 
@@ -100,3 +100,65 @@ Customers can see their balance, tier and transaction history. Administrators ca
 - The current version tracks points and tiers only. Automated coupon creation, checkout discounts, referral rewards, birthday rewards, expiry rules and WhatsApp marketing campaigns are not enabled.
 - The programme does not change the invoice amount, tax calculation or payment status.
 - Test opt-in, invoice settlement, duplicate-payment retry, redemption and opt-out in a test account before using it operationally.
+
+## Phase 31 — appointment calendar, live slot management and reminders
+
+The appointment workflow now includes a monthly/weekly/daily administrator calendar, live patient slot availability, clinic-controlled slot blocking, conflict-safe confirmation/rescheduling, email notifications and a separate scheduled WhatsApp reminder Worker.
+
+### Appointment workflow
+
+- Patients choose from the clinic's 09:00–16:00 hourly slots after selecting a date. The booking form checks live availability; the API checks again at submission.
+- Requested and confirmed appointments reserve a slot. A unique partial D1 index protects active slots where existing records do not already contain conflicts. The API also checks slot conflicts when confirming or rescheduling.
+- Administrators can block or reopen unbooked slots from the calendar. Blocked slots cannot be booked or used for rescheduling.
+- The admin calendar supports monthly, weekly and daily views and shows appointments for the selected period.
+- The patient account continues to show appointment status, date, time and booking history.
+- New booking requests can email the configured ADMIN_EMAIL. When an administrator confirms an appointment, the patient receives an email if Resend is configured. Rescheduling sends an updated email; cancellation sends a cancellation email.
+- WhatsApp confirmation is sent automatically after an admin confirms or reschedules an appointment only when the patient has an explicit whatsapp_notifications consent recorded as Granted and the appointment has a valid mobile number. No clinical findings, diagnoses or prescription details are sent.
+- If the clinic has legacy duplicate active slots, the migration does not delete or alter appointments. The unique index is deferred; administrators must resolve the conflicts before all slot protection can be enforced at the database-index level.
+
+### Scheduled WhatsApp reminders — separate Worker required
+
+Cloudflare Pages does not run Cron Triggers as part of its Pages Functions. Deploy appointment-reminder-worker.js as a separate Cloudflare Worker to enable automated reminders.
+
+1. In Cloudflare, create a Worker named lumivision-appointment-reminders and deploy the repository file appointment-reminder-worker.js as its entry point.
+2. Add a D1 database binding to that Worker: variable name DB, database the same production lumivision-db used by the Pages project.
+3. Add these Worker secrets (do not commit them to GitHub): WHATSAPP_PHONE_NUMBER_ID and WHATSAPP_ACCESS_TOKEN.
+4. Add these Worker variables: WHATSAPP_GRAPH_VERSION (normally v26.0) and WHATSAPP_APPOINTMENT_REMINDER_TEMPLATE (exact approved Meta template name; default lumivision_appointment_reminder).
+5. In Meta WhatsApp Manager, create and get approval for the template lumivision_appointment_reminder (or configure your approved template name). Its English body must accept four text parameters in this order: patient name, service, appointment date, appointment time. Use an appointment/utility template, not a marketing template.
+6. Add a Cron Trigger to the Worker: */15 * * * * (every 15 minutes).
+7. Open the Worker's /health endpoint after deployment. It should report database: true, whatsapp_configured: true, and template_configured: true.
+8. Record each patient's WhatsApp notification consent as Granted in the patient consent workflow before automatic reminders are sent. The reminder Worker only queries confirmed appointments with granted consent and a valid Indian mobile number.
+9. The Worker sends reminders approximately 24 hours and 2 hours before the appointment, using India Standard Time. It retries failed sends up to five attempts and records delivery acceptance/failure in the administrator notification history.
+
+The Worker needs its own copies of the WhatsApp secrets; Pages project secrets are not automatically shared with a separate Worker. Do not paste access tokens into website code, GitHub, or chat.
+
+### Pages project notification configuration
+
+In the existing Pages project lumivision, configure the production environment variables/secrets:
+
+- ADMIN_EMAIL — the clinic administrator's monitored email address.
+- RESEND_API_KEY — Resend API key.
+- RESEND_FROM_EMAIL — a verified sender address in Resend.
+- WHATSAPP_PHONE_NUMBER_ID and WHATSAPP_ACCESS_TOKEN — Meta WhatsApp Cloud API credentials for immediate confirmation messages.
+- WHATSAPP_APPOINTMENT_TEMPLATE — approved confirmation template name (default: lumivision_appointment_confirmation).
+- WHATSAPP_GRAPH_VERSION — Graph API version (default: v26.0).
+- APPOINTMENT_REMINDER_WORKER_URL — optional full HTTPS URL to the deployed reminder Worker's /health endpoint. The admin appointment health panel will check this endpoint.
+
+The confirmation template must be approved in Meta and accept four text parameters: patient name, service, appointment date and appointment time. If email or WhatsApp configuration is missing, booking and appointment management still work; the relevant notification is reported as skipped rather than falsely reported as sent.
+
+### Production acceptance checklist
+
+Before announcing the feature as live, test in a non-production/test appointment account and then repeat a controlled smoke test on production:
+
+- Request an available slot and verify it appears as Requested in the admin dashboard.
+- Attempt a second booking for the same slot from another account; the API must reject it.
+- Confirm the first appointment; verify its status and email/WhatsApp notification result.
+- Attempt to confirm another request for the same slot; the API must reject it.
+- Block a free slot; verify it disappears from patient availability. Unblock it and verify it becomes available again.
+- Reschedule a confirmed appointment; verify the new slot is reserved and the patient receives an update where configured.
+- Cancel an appointment; verify the slot is released and the patient email is sent where configured.
+- Test the admin calendar in month, week and day views on desktop and mobile.
+- Test reminder delivery with a controlled appointment time in the reminder window and an opted-in test WhatsApp number. Verify both 24-hour and 2-hour reminder log entries and retry behavior.
+- Verify that an account without WhatsApp consent receives no WhatsApp messages.
+
+Deployment boundary: merging code to GitHub does not create the separate Worker, bind the production D1 database, add secrets, approve Meta templates, or prove delivery. Complete the Cloudflare and Meta setup above and run the acceptance checklist before treating automated reminders as active.
