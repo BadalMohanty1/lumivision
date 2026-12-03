@@ -927,6 +927,38 @@ $('reset-password-form').addEventListener('submit',async e=>{e.preventDefault();
 $('account-logout').addEventListener('click',async()=>{try{await lvApi('logout',{method:'POST',body:'{}'})}catch{}lvUser=null;lvWish=[];syncAdminAccess();$('account-dashboard').hidden=true;$('account-auth').hidden=false;$('account-open').textContent='SIGN IN';setAccountTab('login')});
 const oldSendCart=$('send-cart').onclick;
 $('send-cart').addEventListener('click',async()=>{if(lvUser&&bag.length){try{await lvApi('orders',{method:'POST',body:JSON.stringify({items:bag.map(p=>({id:p.id}))})})}catch(e){alert('Your WhatsApp enquiry can still be sent. Account order history: '+e.message)}}});
+let appointmentSlotRequest=0;
+async function loadPreferredAppointmentTimes(){
+ const date=$('date').value,select=$('time'),request=++appointmentSlotRequest;
+ select.disabled=true;
+ select.innerHTML='<option value="">Loading available times…</option>';
+ if(!date){select.innerHTML='<option value="">Choose a date first</option>';return}
+ const today=new Date();today.setHours(0,0,0,0);
+ const chosen=new Date(date+'T00:00:00');
+ if(Number.isNaN(chosen.getTime())||chosen<today){select.innerHTML='<option value="">Choose today or a future date</option>';return}
+ try{
+  const result=await lvApi('appointment-slots?date='+encodeURIComponent(date),{cache:'no-store'});
+  if(request!==appointmentSlotRequest)return;
+  const slots=Array.isArray(result.slots)?result.slots:[];
+  const available=slots.filter(slot=>slot&&slot.available===true);
+  if(!available.length){
+   select.innerHTML='<option value="">No available times — choose another date</option>';
+   $('booking-message').textContent='No appointment times are currently available for this date. Please choose another date or contact the clinic.';
+   return;
+  }
+  select.innerHTML='<option value="">Select a preferred time</option>'+available.map(slot=>'<option value="'+esc(slot.time)+'">'+esc(slot.label||slot.time)+'</option>').join('');
+  $('booking-message').textContent='Available appointment times loaded. Your preferred slot is subject to clinic confirmation.';
+ }catch(error){
+  if(request!==appointmentSlotRequest)return;
+  select.innerHTML='<option value="">Times unavailable — try again</option>';
+  $('booking-message').textContent='Could not load appointment times: '+error.message+' Please try another date or contact the clinic.';
+ }finally{
+  if(request===appointmentSlotRequest)select.disabled=false;
+ }
+}
+$('date').addEventListener('input',loadPreferredAppointmentTimes);
+$('date').addEventListener('change',loadPreferredAppointmentTimes);
+if($('date').value)loadPreferredAppointmentTimes();
 const oldBooking=$('booking').addEventListener('submit',async function(){if(lvUser){try{await lvApi('appointments',{method:'POST',body:JSON.stringify({service:$('service').value||'General appointment',preferred_date:$('date').value,notes:$('message').value})})}catch(e){console.warn('Appointment was sent to WhatsApp; database copy failed:',e.message)}}});
 const resetToken=new URLSearchParams(location.search).get('reset_token');if(resetToken){showAccount();$('reset-password-form').hidden=false;$('account-title').textContent='Reset your password';$('account-message').textContent='Choose a new password for your account.'}loadSession();loadPublicProducts();
 </script>
