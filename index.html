@@ -325,6 +325,46 @@ header .brand .mark.logo-eye{width:42px;height:42px;border-radius:50%;display:gr
 header .brand .mark.logo-eye svg{display:block;width:100%;height:100%;overflow:visible}
 @media(max-width:760px){header .brand .mark.logo-eye{width:40px;height:40px;padding:6px}}
 </style>
+<style id="lumivision-luminous-animation">
+/* A soft luminous sweep across the eye emblem and LUMIVISION wordmark */
+header .brand .mark.logo-eye{
+  animation:lvEyeGlow 2.8s ease-in-out infinite!important;
+  box-shadow:0 0 0 1px #c99d5555,0 0 10px #70b7a755,0 0 20px #70b7a722!important
+}
+header .brand .mark.logo-eye svg path:first-child{
+  animation:lvEyeOutline 2.8s ease-in-out infinite;
+  filter:drop-shadow(0 0 2px #f3d58b)
+}
+header .brand .mark.logo-eye svg circle:nth-of-type(1){
+  animation:lvIrisGlow 2.8s ease-in-out infinite;
+  transform-box:fill-box;transform-origin:center
+}
+header .brand>span:last-child{
+  text-shadow:0 0 0 transparent;
+  animation:lvWordmarkGlow 3.6s ease-in-out infinite
+}
+@keyframes lvEyeGlow{
+  0%,100%{box-shadow:0 0 0 1px #c99d5544,0 0 8px #70b7a744,0 0 15px #70b7a722}
+  50%{box-shadow:0 0 0 2px #e4c47a99,0 0 14px #8ad3c5aa,0 0 28px #8ad3c566}
+}
+@keyframes lvEyeOutline{
+  0%,100%{filter:drop-shadow(0 0 1px #d5b36f)}
+  50%{filter:drop-shadow(0 0 5px #f7df9e) drop-shadow(0 0 8px #78c9b8)}
+}
+@keyframes lvIrisGlow{
+  0%,100%{filter:brightness(1);transform:scale(1)}
+  50%{filter:brightness(1.3);transform:scale(1.06)}
+}
+@keyframes lvWordmarkGlow{
+  0%,100%{text-shadow:0 0 0 #c99d5500}
+  50%{text-shadow:0 0 5px #c99d5570,0 0 10px #c99d5530}
+}
+@media(prefers-reduced-motion:reduce){
+  header .brand .mark.logo-eye,header .brand .mark.logo-eye svg path:first-child,
+  header .brand .mark.logo-eye svg circle:nth-of-type(1),
+  header .brand>span:last-child{animation:none!important;filter:none!important}
+}
+</style>
 </head><body>
 <header><div class="wrap"><nav><a class="brand" href="#"><span class="mark logo-eye" aria-label="LUMIVISION eye logo"><svg viewBox="0 0 64 44" role="img" aria-hidden="true" focusable="false"><path d="M3 22C11 9 21 3 32 3s21 6 29 19C53 35 43 41 32 41S11 35 3 22Z" fill="none" stroke="#d5b36f" stroke-width="3.2" stroke-linejoin="round"/><path d="M11 22c6-8 13-12 21-12s15 4 21 12c-6 8-13 12-21 12S17 30 11 22Z" fill="none" stroke="#f4e5c4" stroke-width="1.4"/><circle cx="32" cy="22" r="10" fill="#6ea9b1" stroke="#d5b36f" stroke-width="2"/><circle cx="32" cy="22" r="5.2" fill="#173331"/><circle cx="35" cy="18.5" r="2.2" fill="#fff" opacity=".9"/></svg></span><span>LUMIVISION<small>EYE & VISION CARE</small></span></a><div class="links"><a href="#shop">Shop</a><a href="#services">Services</a><a href="#about">About</a><a href="#appointment">Appointment</a><a href="#contact">Contact</a></div><a class="btn" href="#shop">Shop eyewear</a><button class="account-nav" id="account-open" type="button" onclick="document.getElementById('account-layer').classList.add('open');document.getElementById('account-layer').setAttribute('aria-hidden','false');">SIGN IN</button><button class="mobile-menu-button" id="mobile-menu-button" aria-label="Open navigation menu" aria-expanded="false">☰</button></nav><div class="mobile-menu" id="mobile-menu"><a href="#shop">Shop eyewear</a><a href="#services">Eye care services</a><a href="#about">About LUMIVISION</a><a href="#appointment">Appointments</a><a href="#contact">Contact</a></div></div></header>
 <main><section class="hero"><div class="wrap hero-grid"><div><div class="eyebrow">THE ART OF SEEING</div><h1>See the world,<br><em style='color:#c6a66b'>beautifully.</em></h1><p>Discover distinctive frames, considered lenses and expert optometry — curated around the way you see and live.</p><a class="btn" href="#appointment">Book your private consultation</a></div><div class="art" role="img" aria-label="Stylised eye illustration"><div class="eye"><div class="iris"></div></div></div></div></section>
