@@ -282,6 +282,44 @@ header .account-nav:hover,header .account-nav:focus-visible{
   header .account-nav{min-width:76px;min-height:36px;padding:9px 12px!important;font-size:9px!important}
 }
 </style>
+<style id="lumivision-active-brand">
+/* Subtle motion gives the LUMIVISION identity a more lively, premium presence */
+header .brand{position:relative;transition:transform .3s ease,filter .3s ease}
+header .brand:hover{transform:translateY(-1px);filter:drop-shadow(0 3px 7px #174e4928)}
+header .brand .mark{
+  position:relative;isolation:isolate;
+  animation:lvBrandPulse 3.2s ease-in-out infinite;
+  box-shadow:0 0 0 0 #c99d5555;
+  transition:transform .3s ease,box-shadow .3s ease
+}
+header .brand .mark:after{
+  content:"";position:absolute;inset:-4px;border:1px solid #c99d55;
+  border-radius:inherit;opacity:0;transform:scale(.88);
+  animation:lvBrandHalo 3.2s ease-out infinite;pointer-events:none
+}
+header .brand>span:last-child{position:relative}
+header .brand>span:last-child:after{
+  content:"";position:absolute;left:0;bottom:-5px;width:28px;height:1px;
+  background:linear-gradient(90deg,#c99d55,transparent);
+  transform-origin:left;animation:lvBrandUnderline 3.2s ease-in-out infinite
+}
+@keyframes lvBrandPulse{
+  0%,100%{transform:scale(1);box-shadow:0 0 0 0 #c99d5500}
+  50%{transform:scale(1.045);box-shadow:0 0 0 4px #c99d5520}
+}
+@keyframes lvBrandHalo{
+  0%,65%,100%{opacity:0;transform:scale(.88)}
+  18%{opacity:.55;transform:scale(1.08)}
+}
+@keyframes lvBrandUnderline{
+  0%,100%{transform:scaleX(.55);opacity:.55}
+  50%{transform:scaleX(1.35);opacity:1}
+}
+@media(prefers-reduced-motion:reduce){
+  header .brand,header .brand .mark,header .brand .mark:after,
+  header .brand>span:last-child:after{animation:none!important;transition:none!important}
+}
+</style>
 </head><body>
 <header><div class="wrap"><nav><a class="brand" href="#"><span class="mark">L</span><span>LUMIVISION<small>EYE & VISION CARE</small></span></a><div class="links"><a href="#shop">Shop</a><a href="#services">Services</a><a href="#about">About</a><a href="#appointment">Appointment</a><a href="#contact">Contact</a></div><a class="btn" href="#shop">Shop eyewear</a><button class="account-nav" id="account-open" type="button" onclick="document.getElementById('account-layer').classList.add('open');document.getElementById('account-layer').setAttribute('aria-hidden','false');">SIGN IN</button><button class="mobile-menu-button" id="mobile-menu-button" aria-label="Open navigation menu" aria-expanded="false">☰</button></nav><div class="mobile-menu" id="mobile-menu"><a href="#shop">Shop eyewear</a><a href="#services">Eye care services</a><a href="#about">About LUMIVISION</a><a href="#appointment">Appointments</a><a href="#contact">Contact</a></div></div></header>
 <main><section class="hero"><div class="wrap hero-grid"><div><div class="eyebrow">THE ART OF SEEING</div><h1>See the world,<br><em style='color:#c6a66b'>beautifully.</em></h1><p>Discover distinctive frames, considered lenses and expert optometry — curated around the way you see and live.</p><a class="btn" href="#appointment">Book your private consultation</a></div><div class="art" role="img" aria-label="Stylised eye illustration"><div class="eye"><div class="iris"></div></div></div></div></section>
