@@ -675,6 +675,54 @@ header .brand .wordmark-lumivision{
 }
 </style>
 
+
+<style id="lumivision-compact-service-disclosures">
+/* Keep each service card compact; disclosure control sits with its text, not as a full-width row */
+#services .card .service-more{
+  grid-column:2!important;
+  width:auto!important;
+  margin:5px 0 0!important;
+  padding:0!important;
+  border:0!important;
+  align-self:start;
+}
+#services .card .service-more summary{
+  display:inline-flex!important;
+  width:auto!important;
+  min-height:28px!important;
+  padding:2px 0!important;
+  justify-content:flex-start!important;
+  gap:9px!important;
+  font-size:11px!important;
+  letter-spacing:.035em!important;
+}
+#services .card .service-more summary:after{font-size:16px!important}
+#services .card .service-more ul{margin:7px 0 5px!important;padding-left:16px!important}
+@media(max-width:760px){
+  #services .card{
+    grid-template-columns:38px minmax(0,1fr)!important;
+    grid-template-rows:auto!important;
+    align-items:center!important;
+    row-gap:0!important;
+    min-height:0!important;
+    padding:15px 0!important;
+  }
+  #services .card .service-more{
+    grid-column:2!important;
+    margin-top:4px!important;
+  }
+  #services .card .service-more summary{
+    min-height:26px!important;
+    font-size:11px!important;
+  }
+  #services .card .service-more ul{
+    font-size:11px!important;
+    line-height:1.5!important;
+    margin-top:5px!important;
+  }
+}
+</style>
+
 </head><body>
 <div class="announcement-bar"><div class="wrap"><span>Thoughtful eye care. Eyewear selected around your vision.</span><a href="#appointment">Book your eye check-up <span aria-hidden="true">→</span></a></div></div>
 <header class="hybrid-header"><div class="wrap">
