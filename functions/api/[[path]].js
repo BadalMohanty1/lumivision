@@ -735,7 +735,9 @@ async function handleRequest({request,env}) {
     env.DB.prepare("SELECT COUNT(*) AS n FROM appointment_slot_blocks WHERE slot_date>=?").bind(clinicDateIST()).first(),
     env.DB.prepare("SELECT name FROM sqlite_master WHERE type='index' AND name='appointments_active_slot_unique'").first()
    ]);
-   return json({database:"connected",active_appointments:Number(active?.n||0),active_slot_conflicts:Number(conflicts?.n||0),slot_guard_index:!!index,upcoming_blocked_slots:Number(blocks?.n||0),email_configured:!!(env.ADMIN_EMAIL&&env.RESEND_API_KEY&&env.RESEND_FROM_EMAIL),whatsapp_configured:!!(env.WHATSAPP_PHONE_NUMBER_ID&&env.WHATSAPP_ACCESS_TOKEN),whatsapp_template_configured:!!env.WHATSAPP_APPOINTMENT_TEMPLATE,reminder_worker_url_configured:!!env.APPOINTMENT_REMINDER_WORKER_URL,timezone:"Asia/Kolkata"});
+   let reminderWorkerStatus="not_configured";
+   if(env.APPOINTMENT_REMINDER_WORKER_URL){try{const response=await fetch(env.APPOINTMENT_REMINDER_WORKER_URL);const data=await response.json();reminderWorkerStatus=response.ok&&data.database&&data.whatsapp_configured&&data.template_configured?"healthy":"needs_configuration"}catch{reminderWorkerStatus="unreachable"}}
+   return json({database:"connected",active_appointments:Number(active?.n||0),active_slot_conflicts:Number(conflicts?.n||0),slot_guard_index:!!index,upcoming_blocked_slots:Number(blocks?.n||0),email_configured:!!(env.ADMIN_EMAIL&&env.RESEND_API_KEY&&env.RESEND_FROM_EMAIL),whatsapp_configured:!!(env.WHATSAPP_PHONE_NUMBER_ID&&env.WHATSAPP_ACCESS_TOKEN),whatsapp_template_configured:!!env.WHATSAPP_APPOINTMENT_TEMPLATE,reminder_worker_url_configured:!!env.APPOINTMENT_REMINDER_WORKER_URL,reminder_worker_status:reminderWorkerStatus,timezone:"Asia/Kolkata"});
   }
   if(path==="/api/admin/slot-blocks"&&method==="GET"){
    if(!user||user.role!=="admin")return json({error:"Administrator access required."},403);
