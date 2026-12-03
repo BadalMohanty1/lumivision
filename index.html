@@ -523,14 +523,33 @@ document.getElementById('product-shape').addEventListener('change',renderProduct
 document.getElementById('send-cart').addEventListener('click',()=>{if(!bag.length){alert('Your shopping bag is empty. Add a sample frame first.');return}window.open('https://wa.me/919348528182?text='+orderText(bag),'_blank')});updateBagUI();
 renderProducts();
 const appointmentDate=document.getElementById('date');appointmentDate.min=new Date().toLocaleDateString('en-CA',{timeZone:'Asia/Kolkata'});
-$('time').disabled=true;
+const appointmentTime=document.getElementById('time');let slotRequestSequence=0;
+appointmentTime.disabled=true;
 async function refreshAppointmentSlots(){
- const time=$('time'),date=appointmentDate.value;
- if(!date){time.innerHTML='<option value="">Choose a date first</option>';time.disabled=true;return}
- time.disabled=true;time.innerHTML='<option value="">Loading available times…</option>';
- try{const d=await lvApi('appointment-slots?date='+encodeURIComponent(date));time.innerHTML='<option value="">Choose an available time</option>'+d.slots.map(s=>'<option value="'+esc(s.time)+'" '+(!s.available?'disabled':'')+'>'+esc(s.time)+(s.status==='requested'?' · Awaiting review':s.status==='confirmed'?' · Booked':s.status==='blocked'?' · Unavailable':' · Available')+'</option>').join('');time.disabled=false}
- catch(e){time.innerHTML='<option value="">Slots unavailable — choose another date</option>';time.disabled=true;$('booking-message').textContent=e.message}
+ const date=appointmentDate.value,requestId=++slotRequestSequence;
+ if(!date){appointmentTime.innerHTML='<option value="">Choose a date first</option>';appointmentTime.disabled=true;return}
+ if(date<appointmentDate.min){appointmentTime.innerHTML='<option value="">Choose today or a future date</option>';appointmentTime.disabled=true;return}
+ appointmentTime.disabled=true;appointmentTime.innerHTML='<option value="">Loading available times…</option>';
+ $('booking-message').textContent='Checking appointment times for '+date+'…';
+ try{
+  const d=await lvApi('appointment-slots?date='+encodeURIComponent(date),{cache:'no-store'});
+  if(requestId!==slotRequestSequence||date!==appointmentDate.value)return;
+  if(!Array.isArray(d.slots))throw new Error('The clinic did not return an appointment schedule. Please try again or contact the clinic.');
+  const available=d.slots.filter(slot=>slot&&slot.available&&typeof slot.time==='string');
+  appointmentTime.innerHTML='<option value="">Choose an available time</option>'+d.slots.map(slot=>{
+   const label=slot.status==='requested'?' · Awaiting review':slot.status==='confirmed'?' · Booked':slot.status==='blocked'?' · Unavailable':' · Available';
+   return '<option value="'+esc(slot.time)+'" '+(!slot.available?'disabled':'')+'>'+esc(slot.time)+label+'</option>';
+  }).join('');
+  appointmentTime.disabled=available.length===0;
+  $('booking-message').textContent=available.length?'Available times are shown below. Your selected time remains subject to clinic confirmation.':'No appointment times are available on this date. Please choose another date or contact the clinic.';
+ }catch(e){
+  if(requestId!==slotRequestSequence)return;
+  appointmentTime.innerHTML='<option value="">Could not load times — try selecting the date again</option>';
+  appointmentTime.disabled=true;
+  $('booking-message').textContent='Appointment times could not be loaded: '+e.message+' You can contact the clinic on WhatsApp at +91 93485 28182.';
+ }
 }
+appointmentDate.addEventListener('input',refreshAppointmentSlots);
 appointmentDate.addEventListener('change',refreshAppointmentSlots);
 document.getElementById('booking').addEventListener('submit',async function(e){
  e.preventDefault();const status=document.getElementById('booking-message');
