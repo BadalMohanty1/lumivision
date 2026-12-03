@@ -31,3 +31,15 @@ CREATE TABLE IF NOT EXISTS wishlist (
  product_id INTEGER NOT NULL, created_at TEXT NOT NULL DEFAULT (datetime('now')),
  PRIMARY KEY(user_id, product_id)
 );
+
+CREATE TABLE IF NOT EXISTS appointment_slot_blocks (
+ id TEXT PRIMARY KEY, slot_date TEXT NOT NULL, slot_time TEXT NOT NULL,
+ reason TEXT, created_by TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT (datetime('now')),
+ UNIQUE(slot_date,slot_time)
+);
+CREATE TABLE IF NOT EXISTS appointment_reminder_log (
+ id TEXT PRIMARY KEY, appointment_id TEXT NOT NULL, reminder_type TEXT NOT NULL,
+ status TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 0, provider_message_id TEXT,
+ last_error TEXT, updated_at TEXT NOT NULL DEFAULT (datetime('now')), sent_at TEXT,
+ UNIQUE(appointment_id,reminder_type)
+);
