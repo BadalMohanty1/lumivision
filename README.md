@@ -29,7 +29,7 @@ Authentication is implemented in Cloudflare Pages Functions. Passwords are PBKDF
 ### Current workflow boundaries
 
 - Appointment submissions are stored in the account when the customer is signed in. The existing WhatsApp appointment request remains available as a contact channel.
-- The catalogue's order flow records an **order enquiry**, not an online payment or confirmed sale. Payment processing, stock control, delivery management and automated WhatsApp notifications are not implemented.
+- The catalogue's order flow records an **order enquiry**, not an online payment or confirmed sale. Payment processing, stock control and delivery management are separate from appointment management. Appointment confirmation and reminder notifications require the Meta/Resend configuration described in Phase 31.
 - Guests can still browse the catalogue and send appointment/order enquiries through WhatsApp.
 - Keep D1 data private. Do not publish database credentials, session tokens or customer records.
 
