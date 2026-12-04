@@ -328,8 +328,8 @@ test("retained financial access includes the closed account loyalty ledger", asy
 
 test("missing email uses a non-shared sentinel for security-event cleanup", async () => {
   const api = await readFile(new URL("../functions/api/[[path]].js", import.meta.url), "utf8");
-  assert.match(api, /missing-email:\\+userId/);
-  assert.match(api, /missing-email:\\+uid/);
+  assert.ok(api.includes('"missing-email:"+userId'));
+  assert.ok(api.includes('"missing-email:"+uid'));
 });
 
 test("scheduled appointment reminders exclude closed accounts and recheck before sending", async () => {
