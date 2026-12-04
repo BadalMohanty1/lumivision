@@ -742,7 +742,7 @@ async function handleRequest({request,env}) {
    if(!user||user.role!=="admin")return json({error:"Administrator access required."},403);
    await ensurePhase7(env.DB);await ensurePatientRecords(env.DB);await ensureAccountStatus(env.DB);
    const [patients,records,appointments,orders,openAppts,openOrders]=await Promise.all([
-    env.DB.prepare("SELECT COUNT(*) AS n FROM users WHERE role='customer'").first(),
+    env.DB.prepare("SELECT COUNT(*) AS n FROM users WHERE role='customer' AND COALESCE(account_status,'active')='active'").first(),
     env.DB.prepare("SELECT COUNT(*) AS n FROM patient_records pr JOIN users u ON u.id=pr.patient_user_id WHERE COALESCE(u.account_status,'active')='active'").first(),
     env.DB.prepare("SELECT COUNT(*) AS n FROM appointments a JOIN users u ON u.id=a.user_id WHERE COALESCE(u.account_status,'active')='active'").first(),
     env.DB.prepare("SELECT COUNT(*) AS n FROM orders o JOIN users u ON u.id=o.user_id WHERE COALESCE(u.account_status,'active')='active'").first(),
