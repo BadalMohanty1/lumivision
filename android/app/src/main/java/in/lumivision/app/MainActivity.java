@@ -40,7 +40,7 @@ public class MainActivity extends AppCompatActivity {
                             .setNavigationBarColor(getColor(in.lumivision.app.R.color.lumivision_green))
                             .setNavigationBarDividerColor(getColor(in.lumivision.app.R.color.lumivision_gold))
                             .build(session)
-                            .launchActivity(MainActivity.this, null);
+                            .launchTrustedWebActivity(MainActivity.this);
                     finish();
                 } catch (RuntimeException error) {
                     openFallback();
