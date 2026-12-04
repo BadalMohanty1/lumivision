@@ -414,7 +414,7 @@ async function handleRequest({request,env}) {
    if(!user||user.role!=="admin")return json({error:"Administrator access required."},403);
    if(!env.BACKUPS)return json({error:"Backup storage is not connected. Configure the private BACKUPS R2 binding."},503);
    const page=await env.BACKUPS.list({prefix:"lumivision/",limit:30});
-   const backups=(page.objects||[]).map(o=>({key:o.key,uploaded:o.uploaded?.toISOString?.()||null,size:o.size,format:o.customMetadata?.format||"Encrypted D1 backup",encryption:o.customMetadata?.encryption||"AES-256-GCM",sha256:o.customMetadata?.sha256||null,plain_bytes:Number(o.customMetadata?.plainBytes||0)}));
+   const backups=(page.objects||[]).map(o=>({key:o.key,uploaded:o.uploaded?.toISOString?.()||null,size:o.size,format:o.customMetadata?.format==="d1-sql-export"?"D1 SQL export":(o.customMetadata?.format||"Encrypted D1 backup"),encryption:o.customMetadata?.encryption||"AES-256-GCM",sha256:o.customMetadata?.sha256||null,plain_bytes:Number(o.customMetadata?.plainBytes??o.customMetadata?.plainbytes??0)}));
    return json({backups,truncated:!!page.truncated,retention_days:30});
   }
   if(path==="/api/loyalty"&&method==="GET"){
