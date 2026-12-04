@@ -372,3 +372,24 @@ test("scheduled appointment reminders filter closed accounts before sending", as
   assert.match(worker, /const stillActive=await env\.DB\.prepare\("SELECT 1 AS active FROM users WHERE id=\? AND COALESCE\(account_status,'active'\)='active'"/);
   assert.match(worker, /if\(!stillActive\)/);
 });
+
+test("routine admin audit logs exclude closed patient records", async () => {
+  const api = await readFile(new URL("../functions/api/[[path]].js", import.meta.url), "utf8");
+  const start = api.indexOf('path==="/api/admin/audit-logs"');
+  const end = api.indexOf('path==="/api/admin/retained-audit-logs"', start);
+  const block = api.slice(start, end);
+  assert.match(block, /COALESCE\(p\.account_status,'active'\)='active'/);
+});
+
+test("retained audit logs require reasoned access to a closed account and paginate", async () => {
+  const api = await readFile(new URL("../functions/api/[[path]].js", import.meta.url), "utf8");
+  const start = api.indexOf('path==="/api/admin/retained-audit-logs"');
+  const end = api.indexOf('path==="/api/admin/notifications"', start);
+  const block = api.slice(start, end);
+  assert.match(block, /user\.role!=="admin"/);
+  assert.match(block, /reason\.length<20/);
+  assert.match(block, /account_status!=="closed"/);
+  assert.ok(block.indexOf("retained_audit_logs_access") < block.indexOf("SELECT COUNT(*)"));
+  assert.match(block, /LIMIT \? OFFSET \?/);
+  assert.doesNotMatch(block, /patient_email|patient_phone/);
+});
