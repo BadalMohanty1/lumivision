@@ -328,9 +328,9 @@ async function handleRequest({request,env}) {
    const loginType=x.login_type==="admin"?"admin":"patient";
    const loginEmail=x.email.trim().toLowerCase();
    if(await securityRateLimited(env.DB,request,"login_failed",loginEmail,12,8,15))return json({error:"Too many unsuccessful sign-in attempts. Please wait 15 minutes before trying again."},429);
-   const u=await env.DB.prepare("SELECT id,email,name,phone,role,password_hash,password_salt FROM users WHERE email=?").bind(loginEmail).first();
+   const u=await env.DB.prepare("SELECT id,email,name,phone,role,password_hash,password_salt,COALESCE(account_status,'active') AS account_status FROM users WHERE email=?").bind(loginEmail).first();
    const candidate=u?await passwordHash(x.password,u.password_salt):"";
-   if(!u||candidate!==u.password_hash){await securityEvent(env.DB,request,"login_failed",loginEmail);return json({error:"Email or password is incorrect."},401);}
+   if(!u||candidate!==u.password_hash||u.account_status!=="active"){await securityEvent(env.DB,request,"login_failed",loginEmail);return json({error:"Email or password is incorrect."},401);}
    if((loginType==="admin"&&u.role!=="admin")||(loginType==="patient"&&u.role==="admin"))return json({error:loginType==="admin"?"This account does not have administrator access.":"Administrator accounts must use Admin sign in."},403);
    const token=id(),th=await hash(token);await env.DB.prepare("INSERT INTO sessions(token_hash,user_id,expires_at) VALUES(?,?,datetime('now','+14 days'))").bind(th,u.id).run();
    return new Response(JSON.stringify({user:{id:u.id,email:u.email,name:u.name,phone:u.phone,role:u.role}}),{headers:{"content-type":"application/json","cache-control":"no-store","set-cookie":cookie(token,1209600)}});
@@ -949,8 +949,8 @@ async function handleRequest({request,env}) {
    if(!user||user.role!=="admin")return json({error:"Administrator access required."},403);
    await ensureAppointmentDetails(env.DB);await ensureAppointmentSlotGuard(env.DB);
    const [active,conflicts,blocks,index]=await Promise.all([
-    env.DB.prepare("SELECT COUNT(*) AS n FROM appointments WHERE status IN ('requested','confirmed')").first(),
-    env.DB.prepare("SELECT COUNT(*) AS n FROM (SELECT preferred_date,preferred_time FROM appointments WHERE status IN ('requested','confirmed') AND preferred_date IS NOT NULL AND preferred_time IS NOT NULL GROUP BY preferred_date,preferred_time HAVING COUNT(*)>1)").first(),
+    env.DB.prepare("SELECT COUNT(*) AS n FROM appointments a JOIN users u ON u.id=a.user_id WHERE COALESCE(u.account_status,'active')='active' AND a.status IN ('requested','confirmed')").first(),
+    env.DB.prepare("SELECT COUNT(*) AS n FROM (SELECT a.preferred_date,a.preferred_time FROM appointments a JOIN users u ON u.id=a.user_id WHERE COALESCE(u.account_status,'active')='active' AND a.status IN ('requested','confirmed') AND a.preferred_date IS NOT NULL AND a.preferred_time IS NOT NULL GROUP BY a.preferred_date,a.preferred_time HAVING COUNT(*)>1)").first(),
     env.DB.prepare("SELECT COUNT(*) AS n FROM appointment_slot_blocks WHERE slot_date>=?").bind(clinicDateIST()).first(),
     env.DB.prepare("SELECT name FROM sqlite_master WHERE type='index' AND name='appointments_active_slot_unique'").first()
    ]);
@@ -990,7 +990,7 @@ async function handleRequest({request,env}) {
    if(!user||user.role!=="admin")return json({error:"Administrator access required."},403);
    const x=await body(request);if(!x?.id||!["requested","confirmed","completed","cancelled"].includes(x.status))return json({error:"Invalid status."},400);
    await ensureAppointmentDetails(env.DB);await ensureAppointmentSlotGuard(env.DB);
-   const ap=await env.DB.prepare("SELECT a.*,u.email,u.phone FROM appointments a JOIN users u ON u.id=a.user_id WHERE a.id=?").bind(x.id).first();
+   await ensureAccountStatus(env.DB);const ap=await env.DB.prepare("SELECT a.*,u.email,u.phone FROM appointments a JOIN users u ON u.id=a.user_id WHERE a.id=? AND COALESCE(u.account_status,'active')='active'").bind(x.id).first();
    if(!ap)return json({error:"Appointment not found."},404);
    if(ap.status===x.status)return json({ok:true,no_change:true,email_notification:"not_needed",whatsapp_notification:"not_needed"});
    let result;
@@ -1008,7 +1008,7 @@ async function handleRequest({request,env}) {
   if(path==="/api/admin/appointment-email"&&method==="POST"){
    if(!user||user.role!=="admin")return json({error:"Administrator access required."},403);
    const x=await body(request);if(!x?.id)return json({error:"Appointment ID is required."},400);
-   const ap=await env.DB.prepare("SELECT a.*,u.email,u.phone FROM appointments a JOIN users u ON u.id=a.user_id WHERE a.id=?").bind(x.id).first();
+   await ensureAccountStatus(env.DB);const ap=await env.DB.prepare("SELECT a.*,u.email,u.phone FROM appointments a JOIN users u ON u.id=a.user_id WHERE a.id=? AND COALESCE(u.account_status,'active')='active'").bind(x.id).first();
    if(!ap)return json({error:"Appointment not found."},404);
    if(ap.status!=="confirmed")return json({error:"Only confirmed appointments can receive a confirmation email."},409);
    const email=await sendAppointmentEmail(env,ap,"confirmation");
@@ -1039,7 +1039,7 @@ async function handleRequest({request,env}) {
    if(user.role!=="admin")return json({error:"Administrator access required."},403);
    const x=await body(request),allowed=["placed","confirmed","processing","shipped","delivered","cancelled"];
    if(!x?.id||!allowed.includes(x.status))return json({error:"Choose a valid order tracking status."},400);
-   const row=await env.DB.prepare("SELECT id,user_id,status,items_json,notes FROM orders WHERE id=?").bind(x.id).first();
+   await ensureAccountStatus(env.DB);const row=await env.DB.prepare("SELECT o.id,o.user_id,o.status,o.items_json,o.notes FROM orders o JOIN users u ON u.id=o.user_id WHERE o.id=? AND COALESCE(u.account_status,'active')='active'").bind(x.id).first();
    if(!row)return json({error:"Order not found."},404);
    const current=({enquiry:"placed",fulfilled:"delivered"}[row.status]||row.status||"placed");
    if(current===x.status)return json({ok:true,status:current});
