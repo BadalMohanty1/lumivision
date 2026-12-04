@@ -556,11 +556,11 @@ async function handleRequest({request,env}) {
   }
   if(path==="/api/admin/billing/payment"&&method==="POST"){
    if(!user||user.role!=="admin")return json({error:"Administrator access required."},403);
-   await ensureBilling(env.DB);
+   await ensureBilling(env.DB);await ensureAccountStatus(env.DB);
    const x=await body(request),methods=["cash","upi","card","bank_transfer","other"];
    if(!x||typeof x.invoice_id!=="string"||!Number.isInteger(x.amount)||x.amount<1||!methods.includes(x.payment_method)||typeof (x.reference||"")!=="string"||(x.reference||"").length>100)return json({error:"Enter a valid payment amount and method."},400);
-   const invoice=await env.DB.prepare("SELECT id,total_amount,paid_amount FROM billing_invoices WHERE id=?").bind(x.invoice_id).first();
-   if(!invoice)return json({error:"Invoice not found."},404);
+   const invoice=await env.DB.prepare("SELECT i.id,i.total_amount,i.paid_amount FROM billing_invoices i LEFT JOIN users u ON u.id=i.patient_user_id WHERE i.id=? AND (i.patient_user_id IS NULL OR COALESCE(u.account_status,'active')='active')").bind(x.invoice_id).first();
+   if(!invoice)return json({error:"Invoice not found or unavailable for routine billing."},404);
    const balance=invoice.total_amount-invoice.paid_amount;if(x.amount>balance)return json({error:"Payment exceeds the outstanding balance of ₹"+balance+"."},409);
    await env.DB.prepare("INSERT INTO billing_payments(id,invoice_id,amount,payment_method,reference,received_by) VALUES(?,?,?,?,?,?)").bind(id(),invoice.id,x.amount,x.payment_method,(x.reference||"").trim()||null,user.id).run();
    const paid=invoice.paid_amount+x.amount,status=paid===invoice.total_amount?"paid":"partial";
@@ -570,10 +570,10 @@ async function handleRequest({request,env}) {
   }
   if(path==="/api/admin/billing/summary"&&method==="GET"){
    if(!user||user.role!=="admin")return json({error:"Administrator access required."},403);
-   await ensureBilling(env.DB);
+   await ensureBilling(env.DB);await ensureAccountStatus(env.DB);
    const from=url.searchParams.get("from")||new Date().toISOString().slice(0,10),to=url.searchParams.get("to")||from;
    if(!/^\d{4}-\d{2}-\d{2}$/.test(from)||!/^\d{4}-\d{2}-\d{2}$/.test(to)||from>to)return json({error:"Choose a valid date range."},400);
-   const [totals,payments]=await Promise.all([env.DB.prepare("SELECT COUNT(*) AS invoice_count,COALESCE(SUM(total_amount),0) AS billed,COALESCE(SUM(total_amount-paid_amount),0) AS outstanding FROM billing_invoices WHERE date(created_at)>=? AND date(created_at)<=?").bind(from,to).first(),env.DB.prepare("SELECT p.payment_method,COALESCE(SUM(p.amount),0) AS amount,COUNT(*) AS transactions FROM billing_payments p JOIN billing_invoices i ON i.id=p.invoice_id WHERE date(p.created_at)>=? AND date(p.created_at)<=? GROUP BY p.payment_method").bind(from,to).all()]);
+   const [totals,payments]=await Promise.all([env.DB.prepare("SELECT COUNT(*) AS invoice_count,COALESCE(SUM(i.total_amount),0) AS billed,COALESCE(SUM(i.total_amount-i.paid_amount),0) AS outstanding FROM billing_invoices i LEFT JOIN users u ON u.id=i.patient_user_id WHERE date(i.created_at)>=? AND date(i.created_at)<=? AND (i.patient_user_id IS NULL OR COALESCE(u.account_status,'active')='active')").bind(from,to).first(),env.DB.prepare("SELECT p.payment_method,COALESCE(SUM(p.amount),0) AS amount,COUNT(*) AS transactions FROM billing_payments p JOIN billing_invoices i ON i.id=p.invoice_id LEFT JOIN users u ON u.id=i.patient_user_id WHERE date(p.created_at)>=? AND date(p.created_at)<=? AND (i.patient_user_id IS NULL OR COALESCE(u.account_status,'active')='active') GROUP BY p.payment_method").bind(from,to).all()]);
    return json({from,to,summary:totals,payments:payments.results});
   }
   if(path==="/api/admin/analytics"&&method==="GET"){
