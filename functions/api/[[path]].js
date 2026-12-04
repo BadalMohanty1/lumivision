@@ -261,11 +261,13 @@ async function handleRequest({request,env}) {
   if(path==="/api/login"&&method==="POST"){
    await ensureSecurity(env.DB);
    const x=await body(request);if(!x||!validEmail(x.email)||typeof x.password!=="string")return json({error:"Enter your email and password."},400);
+   const loginType=x.login_type==="admin"?"admin":"patient";
    const loginEmail=x.email.trim().toLowerCase();
    if(await securityRateLimited(env.DB,request,"login_failed",loginEmail,12,8,15))return json({error:"Too many unsuccessful sign-in attempts. Please wait 15 minutes before trying again."},429);
    const u=await env.DB.prepare("SELECT id,email,name,phone,role,password_hash,password_salt FROM users WHERE email=?").bind(loginEmail).first();
    const candidate=u?await passwordHash(x.password,u.password_salt):"";
    if(!u||candidate!==u.password_hash){await securityEvent(env.DB,request,"login_failed",loginEmail);return json({error:"Email or password is incorrect."},401);}
+   if((loginType==="admin"&&u.role!=="admin")||(loginType==="patient"&&u.role==="admin"))return json({error:loginType==="admin"?"This account does not have administrator access.":"Administrator accounts must use Admin sign in."},403);
    const token=id(),th=await hash(token);await env.DB.prepare("INSERT INTO sessions(token_hash,user_id,expires_at) VALUES(?,?,datetime('now','+14 days'))").bind(th,u.id).run();
    return new Response(JSON.stringify({user:{id:u.id,email:u.email,name:u.name,phone:u.phone,role:u.role}}),{headers:{"content-type":"application/json","cache-control":"no-store","set-cookie":cookie(token,1209600)}});
   }
