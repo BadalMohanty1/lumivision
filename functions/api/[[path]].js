@@ -386,11 +386,17 @@ async function handleRequest({request,env}) {
    await ensureSupportTables(env.DB);
    await env.DB.prepare("CREATE TABLE IF NOT EXISTS account_deletion_support_reviews (request_id TEXT NOT NULL,chat_id TEXT NOT NULL,decision TEXT NOT NULL CHECK(decision IN ('belongs_to_patient','not_patient','uncertain')),reason TEXT NOT NULL,reviewed_by TEXT NOT NULL,reviewed_at TEXT NOT NULL DEFAULT (datetime('now')),PRIMARY KEY(request_id,chat_id))").run();
    const req=await env.DB.prepare("SELECT id,user_id,status FROM account_deletion_requests WHERE id=?").bind(requestId).first();
-   const chat=await env.DB.prepare("SELECT id FROM support_chats WHERE id=?").bind(chatId).first();
-   if(!req||!chat||["fulfilled","rejected"].includes(req.status))return json({error:"Deletion request or support conversation not found or already closed."},404);
-   await env.DB.prepare("INSERT INTO account_deletion_support_reviews(request_id,chat_id,decision,reason,reviewed_by,reviewed_at) VALUES(?,?,?,?,?,datetime('now')) ON CONFLICT(request_id,chat_id) DO UPDATE SET decision=excluded.decision,reason=excluded.reason,reviewed_by=excluded.reviewed_by,reviewed_at=datetime('now')").bind(requestId,chatId,decision,reason,user.id).run();
-   await logPatientAudit(env.DB,user.id,"account_deletion_support_chat_review",req.user_id,"request_id="+requestId+"; chat_id="+chatId+"; decision="+decision+"; reason="+reason);
-   return json({ok:true,decision,message:"Support-chat review saved and audit logged."});
+   if(!req||["fulfilled","rejected"].includes(req.status))return json({error:"Deletion request not found or already closed."},404);
+   const patient=await env.DB.prepare("SELECT phone FROM users WHERE id=? AND role='customer'").bind(req.user_id).first();
+   if(!patient)return json({error:"The patient account for this request could not be verified."},404);
+   const chat=await env.DB.prepare("SELECT id FROM support_chats WHERE id=? AND (customer_user_id=? OR (customer_user_id IS NULL AND ?<>'' AND customer_phone=?))").bind(chatId,req.user_id,patient.phone||"",patient.phone||"").first();
+   if(!chat)return json({error:"That support conversation is not linked to this patient or a matching legacy phone record."},403);
+   const auditDetails=("request_id="+requestId+"; chat_id="+chatId+"; decision="+decision+"; reason="+reason).slice(0,300);
+   await env.DB.batch([
+    env.DB.prepare("INSERT INTO account_deletion_support_reviews(request_id,chat_id,decision,reason,reviewed_by,reviewed_at) VALUES(?,?,?,?,?,datetime('now')) ON CONFLICT(request_id,chat_id) DO UPDATE SET decision=excluded.decision,reason=excluded.reason,reviewed_by=excluded.reviewed_by,reviewed_at=datetime('now')").bind(requestId,chatId,decision,reason,user.id),
+    env.DB.prepare("INSERT INTO patient_audit_logs(id,actor_user_id,action,target_user_id,details) VALUES(?,?,?,?,?)").bind(id(),user.id,"account_deletion_support_chat_review",req.user_id,auditDetails)
+   ]);
+   return json({ok:true,decision,message:"Support-chat review and audit entry saved."});
   }
   if(path==="/api/admin/account-deletion-request/inventory"&&method==="GET"){
    if(!user||user.role!=="admin")return json({error:"Administrator access required."},403);
