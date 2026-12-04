@@ -904,6 +904,9 @@ async function refreshAppointmentSlots(){
 }
 appointmentDate.addEventListener('input',refreshAppointmentSlots);
 appointmentDate.addEventListener('change',refreshAppointmentSlots);
+// Android Chrome may commit a native date-picker selection on blur rather than input.
+appointmentDate.addEventListener('blur',()=>{if(appointmentDate.value&&appointmentTime.options.length<=1)refreshAppointmentSlots()});
+appointmentTime.addEventListener('focus',()=>{if(appointmentDate.value&&appointmentTime.options.length<=1)refreshAppointmentSlots()});
 document.getElementById('booking').addEventListener('submit',async function(e){
  e.preventDefault();const status=document.getElementById('booking-message');
  if(!lvUser){showAccount();$('account-message').textContent='Please sign in or create an account before requesting an appointment.';status.textContent='Sign in first, then submit your appointment request.';return}
