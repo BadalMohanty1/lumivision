@@ -432,10 +432,13 @@ async function handleRequest({request,env}) {
    ];
    const counts={};
    for(const [key,sql] of queries){const value=key.includes("support_")?(requestRow.original_phone||""):uid;const row=await env.DB.prepare(sql).bind(value).first();counts[key]=Number(row?.n||0)}
-   const supportChats=await env.DB.prepare("SELECT c.id,c.customer_name,c.customer_phone,c.customer_user_id,c.status,c.created_at,CASE WHEN c.customer_user_id=? THEN 'linked_account' ELSE 'legacy_phone_match' END AS match_type,r.decision,r.reason,r.reviewed_at FROM support_chats c LEFT JOIN account_deletion_support_reviews r ON r.request_id=? AND r.chat_id=c.id WHERE c.customer_user_id=? OR (?<>'' AND c.customer_user_id IS NULL AND c.customer_phone=?) ORDER BY c.created_at DESC LIMIT 100").bind(uid,requestId,uid,requestRow.original_phone||"",requestRow.original_phone||"").all();
+   const supportOffset=Math.max(0,Math.min(100000,Number(new URL(request.url).searchParams.get("offset")||0)||0));
+   const supportWhere="(customer_user_id=? OR (?<>'' AND customer_user_id IS NULL AND customer_phone=?))";
+   const supportTotal=await env.DB.prepare("SELECT COUNT(*) AS n FROM support_chats WHERE "+supportWhere).bind(uid,requestRow.original_phone||"",requestRow.original_phone||"").first();
+   const supportChats=await env.DB.prepare("SELECT c.id,c.customer_name,c.customer_phone,c.customer_user_id,c.status,c.created_at,CASE WHEN c.customer_user_id=? THEN 'linked_account' ELSE 'legacy_phone_match' END AS match_type,r.decision,r.reason,r.reviewed_at FROM support_chats c LEFT JOIN account_deletion_support_reviews r ON r.request_id=? AND r.chat_id=c.id WHERE c.customer_user_id=? OR (?<>'' AND c.customer_user_id IS NULL AND c.customer_phone=?) ORDER BY c.created_at DESC LIMIT 100 OFFSET ?").bind(uid,requestId,uid,requestRow.original_phone||"",requestRow.original_phone||"",supportOffset).all();
    const patient=await env.DB.prepare("SELECT id,name,email,phone,created_at,account_status FROM users WHERE id=? AND role='customer'").bind(uid).first();
    await logPatientAudit(env.DB,user.id,"account_deletion_inventory_view",uid,"request_id="+requestId);
-   return json({request_id:requestId,status:requestRow.status,patient,counts,support_chats:supportChats.results||[],warning:"Inventory counts identify linked records; they do not determine which records may legally be erased. Review each category and applicable retention obligations before processing."});
+   return json({request_id:requestId,status:requestRow.status,patient,counts,support_chats:supportChats.results||[],support_chats_total:Number(supportTotal?.n||0),support_chats_offset:supportOffset,support_chats_has_more:supportOffset+((supportChats.results||[]).length)<Number(supportTotal?.n||0),warning:"Inventory counts identify linked records; they do not determine which records may legally be erased. Review each category and applicable retention obligations before processing."});
   }
   if(path==="/api/admin/account-deletion-request"&&method==="PATCH"){
    if(!user||user.role!=="admin")return json({error:"Administrator access required."},403);
