@@ -839,7 +839,7 @@ header .brand .wordmark-lumivision{
 <label class="booking-field">Age *<input id="age" required type="number" min="0" max="120" step="1" placeholder="Age in years"></label>
 <label class="booking-field">Gender<select id="gender" required><option value="Prefer not to say">Prefer not to say</option><option value="Female">Female</option><option value="Male">Male</option><option value="Other">Other</option></select></label>
 <label class="booking-field">Service required *<select id="service" required><option value="">Select a service</option><option selected>Complete Eye Check-up</option><option>Kids' Eye Care</option><option>Contact Lens Care</option><option>Vision Therapy & Eye Coordination</option><option>Myopia Control & Management</option><option>Eye Health Screening</option><option>Low Vision & Visual Rehabilitation</option><option>Eyewear & Optical Solutions</option></select></label>
-<label class="booking-field">Preferred date *<input id="date" type="date" required aria-label="Preferred date"></label>
+<label class="booking-field">Preferred date *<input id="date" type="date" required aria-label="Preferred date"></label><button class="btn" id="load-times" type="button" style="margin-top:8px">Load available times</button>
 <label class="booking-field">Preferred time *<select id="time" required aria-label="Preferred time" disabled><option value="">Choose a date first</option></select></label>
 <label class="booking-field" style="grid-column:1/-1">Reason for visit / additional information<textarea id="message" maxlength="1000" placeholder="Briefly describe your vision concern (optional)"></textarea></label>
 <label class="booking-consent" style="grid-column:1/-1"><input id="booking-consent" type="checkbox" required> I agree that LUMIVISION may contact me about this appointment request. I understand the preferred slot is subject to clinic confirmation.</label>
@@ -875,7 +875,7 @@ document.getElementById('product-category').addEventListener('change',renderProd
 document.getElementById('product-shape').addEventListener('change',renderProducts);
 document.getElementById('send-cart').addEventListener('click',()=>{if(!bag.length){alert('Your shopping bag is empty. Add a sample frame first.');return}window.open('https://wa.me/919348528182?text='+orderText(bag),'_blank')});updateBagUI();
 renderProducts();
-const appointmentDate=document.getElementById('date');appointmentDate.min=new Date().toLocaleDateString('en-CA',{timeZone:'Asia/Kolkata'});
+const appointmentDate=document.getElementById('date');const clinicTodayParts=new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Kolkata',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date());appointmentDate.min=clinicTodayParts.find(p=>p.type==='year').value+'-'+clinicTodayParts.find(p=>p.type==='month').value+'-'+clinicTodayParts.find(p=>p.type==='day').value;
 const appointmentTime=document.getElementById('time');let slotRequestSequence=0;
 appointmentTime.disabled=true;
 async function refreshAppointmentSlots(){
@@ -907,6 +907,8 @@ appointmentDate.addEventListener('change',refreshAppointmentSlots);
 // Android Chrome may commit a native date-picker selection on blur rather than input.
 appointmentDate.addEventListener('blur',()=>{if(appointmentDate.value&&appointmentTime.options.length<=1)refreshAppointmentSlots()});
 appointmentTime.addEventListener('focus',()=>{if(appointmentDate.value&&appointmentTime.options.length<=1)refreshAppointmentSlots()});
+$('load-times').addEventListener('click',()=>refreshAppointmentSlots());
+appointmentDate.addEventListener('click',()=>{appointmentTime.innerHTML='<option value="">Select date, then tap Load available times</option>';appointmentTime.disabled=true});
 document.getElementById('booking').addEventListener('submit',async function(e){
  e.preventDefault();const status=document.getElementById('booking-message');
  if(!lvUser){showAccount();$('account-message').textContent='Please sign in or create an account before requesting an appointment.';status.textContent='Sign in first, then submit your appointment request.';return}

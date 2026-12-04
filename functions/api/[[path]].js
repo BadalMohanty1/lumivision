@@ -113,7 +113,7 @@ async function ensureAppointmentSlotGuard(DB){
  const duplicate=await DB.prepare("SELECT 1 FROM appointments WHERE status IN ('requested','confirmed') AND preferred_date IS NOT NULL AND preferred_time IS NOT NULL GROUP BY preferred_date,preferred_time HAVING COUNT(*)>1 LIMIT 1").first();
  if(!duplicate)await DB.prepare("CREATE UNIQUE INDEX IF NOT EXISTS appointments_active_slot_unique ON appointments(preferred_date,preferred_time) WHERE status IN ('requested','confirmed') AND preferred_date IS NOT NULL AND preferred_time IS NOT NULL").run();
 }
-function clinicDateIST(){return new Intl.DateTimeFormat("en-CA",{timeZone:"Asia/Kolkata",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date())}
+function clinicDateIST(){const p=new Intl.DateTimeFormat("en-GB",{timeZone:"Asia/Kolkata",year:"numeric",month:"2-digit",day:"2-digit"}).formatToParts(new Date());return p.find(x=>x.type==="year").value+"-"+p.find(x=>x.type==="month").value+"-"+p.find(x=>x.type==="day").value}
 function clinicSlots(){return Array.from({length:8},(_,i)=>String(i+9).padStart(2,"0")+":00")}
 function validClinicDate(value){if(typeof value!=="string"||value.length!==10||value[4]!=="-"||value[7]!=="-")return false;const [y,m,d]=value.split("-").map(Number),v=new Date(Date.UTC(y,m-1,d));return v.getUTCFullYear()===y&&v.getUTCMonth()===m-1&&v.getUTCDate()===d}
 async function sendAppointmentWhatsApp(DB,env,ap,actorId,type="appointment_confirmation"){
