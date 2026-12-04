@@ -354,3 +354,21 @@ test("privacy policy draft identifies conditional service providers and backup r
   assert.match(policy, /retains snapshots for up to 30 days/);
   assert.match(policy, /Draft for review/);
 });
+
+test("retained clinical access exposes only minimised communication metadata", async () => {
+  const api = await readFile(new URL("../functions/api/[[path]].js", import.meta.url), "utf8");
+  const start = api.indexOf('path==="/api/admin/retained-clinical-records"');
+  const end = api.indexOf('path==="/api/admin/retained-financial-records"', start);
+  const block = api.slice(start, end);
+  assert.match(block, /ensurePhase8\(env\.DB\)/);
+  assert.match(block, /FROM patient_notifications WHERE patient_user_id=\?/);
+  assert.match(block, /notifications:notifications\.results/);
+  assert.doesNotMatch(block, /SELECT[^"]*recipient_phone|SELECT[^"]*error|SELECT[^"]*provider_message_id/);
+});
+
+test("scheduled appointment reminders filter closed accounts before sending", async () => {
+  const worker = await readFile(new URL("../appointment-reminder-worker.js", import.meta.url), "utf8");
+  assert.match(worker, /COALESCE\(u\.account_status,'active'\)='active'/);
+  assert.match(worker, /const stillActive=await env\.DB\.prepare\("SELECT 1 AS active FROM users WHERE id=\? AND COALESCE\(account_status,'active'\)='active'"/);
+  assert.match(worker, /if\(!stillActive\)/);
+});
