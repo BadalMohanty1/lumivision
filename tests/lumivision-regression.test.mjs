@@ -161,3 +161,15 @@ test("deletion inventory counts account-linked and legacy phone-matched support 
   assert.match(api, /FROM support_messages m JOIN support_chats c ON c\.id=m\.chat_id WHERE c\.customer_user_id=\? OR \(c\.customer_user_id IS NULL AND \?<>'' AND c\.customer_phone=\?\)/);
   assert.match(api, /key\.startsWith\("support_"\)[\s\S]*bind\(uid,requestRow\.original_phone\|\|""/);
 });
+
+test("retained clinical access includes appointment and consent history", async () => {
+  const api = await readFile(new URL("../functions/api/[[path]].js", import.meta.url), "utf8");
+  const start = api.indexOf('path==="/api/admin/retained-clinical-records"');
+  const end = api.indexOf('path==="/api/admin/retained-financial-records"', start);
+  const block = api.slice(start, end);
+  assert.match(block, /ensureAppointmentDetails\(env\.DB\)/);
+  assert.match(block, /FROM appointments WHERE user_id=\?/);
+  assert.match(block, /FROM patient_consents WHERE patient_user_id=\?/);
+  assert.match(block, /appointments:appointments\.results/);
+  assert.match(block, /consents:consents\.results/);
+});
