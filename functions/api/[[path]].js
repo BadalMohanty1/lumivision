@@ -69,6 +69,11 @@ async function ensurePhase7(DB){
 async function logPatientAudit(DB,actor,action,target,details=""){
  await DB.prepare("INSERT INTO patient_audit_logs(id,actor_user_id,action,target_user_id,details) VALUES(?,?,?,?,?)").bind(id(),actor,action,target||null,String(details).slice(0,300)).run();
 }
+async function ensureSupportTables(DB){
+ await DB.prepare("CREATE TABLE IF NOT EXISTS support_chats (id TEXT PRIMARY KEY, access_hash TEXT NOT NULL, customer_name TEXT NOT NULL, customer_phone TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'open', created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT NOT NULL DEFAULT (datetime('now')))").run();
+ try{await DB.prepare("ALTER TABLE support_chats ADD COLUMN customer_user_id TEXT").run();}catch(e){if(!String(e?.message||e).toLowerCase().includes("duplicate column"))throw e;}
+ await DB.prepare("CREATE TABLE IF NOT EXISTS support_messages (id TEXT PRIMARY KEY, chat_id TEXT NOT NULL, sender_type TEXT NOT NULL CHECK(sender_type IN ('customer','executive')), message TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT (datetime('now')))").run();
+}
 async function finalizePatientAccountDeletion(DB,requestId,userId,adminId,note){
  // Preserve the stable user ID so retained clinical and financial records remain referentially intact.
  // Replace authentication identifiers and revoke access; clear direct contact data from operational records.
@@ -382,8 +387,7 @@ async function handleRequest({request,env}) {
    await ensureAccountStatus(env.DB);await ensurePatientRecords(env.DB);await ensurePhase7(env.DB);await ensurePhase8(env.DB);await ensureBilling(env.DB);await ensureLoyalty(env.DB);
  await env.DB.prepare("CREATE TABLE IF NOT EXISTS password_resets (id TEXT PRIMARY KEY,user_id TEXT NOT NULL,token_hash TEXT NOT NULL UNIQUE,expires_at TEXT NOT NULL,used_at TEXT,created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)").run();
  await env.DB.prepare("CREATE TABLE IF NOT EXISTS newsletter_subscribers (email TEXT PRIMARY KEY COLLATE NOCASE, consent_at TEXT NOT NULL DEFAULT (datetime('now')), source TEXT NOT NULL DEFAULT ('website'), status TEXT NOT NULL DEFAULT ('subscribed'))").run();
-   await env.DB.prepare("CREATE TABLE IF NOT EXISTS support_chats (id TEXT PRIMARY KEY, access_hash TEXT NOT NULL, customer_name TEXT NOT NULL, customer_phone TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'open', created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT NOT NULL DEFAULT (datetime('now')))").run();
-   await env.DB.prepare("CREATE TABLE IF NOT EXISTS support_messages (id TEXT PRIMARY KEY, chat_id TEXT NOT NULL, sender_type TEXT NOT NULL CHECK(sender_type IN ('customer','executive')), message TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT (datetime('now')))").run();
+   await ensureSupportTables(env.DB);
    const uid=requestRow.user_id;
    const queries=[
     ["appointments","SELECT COUNT(*) AS n FROM appointments WHERE user_id=?"],
@@ -435,17 +439,15 @@ async function handleRequest({request,env}) {
   }
 
   if(path==="/api/support/start"&&method==="POST"){
-   await env.DB.prepare("CREATE TABLE IF NOT EXISTS support_chats (id TEXT PRIMARY KEY, access_hash TEXT NOT NULL, customer_name TEXT NOT NULL, customer_phone TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'open', created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT NOT NULL DEFAULT (datetime('now')))").run();
-   await env.DB.prepare("CREATE TABLE IF NOT EXISTS support_messages (id TEXT PRIMARY KEY, chat_id TEXT NOT NULL, sender_type TEXT NOT NULL CHECK(sender_type IN ('customer','executive')), message TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT (datetime('now')))").run();
+   await ensureSupportTables(env.DB);
    const x=await body(request),name=String(x?.name||"").trim(),phone=String(x?.phone||"").trim(),message=String(x?.message||"").trim();
    if(name.length<2||name.length>100||phone.length<10||phone.length>20||![...phone].every(c=>"0123456789+()- ".includes(c))||[...phone].filter(c=>c>="0"&&c<="9").length<10||message.length<1||message.length>2000)return json({error:"Enter your name, a valid phone number and a message."},400);
-   const chatId=id(),access=id();await env.DB.prepare("INSERT INTO support_chats(id,access_hash,customer_name,customer_phone) VALUES(?,?,?,?)").bind(chatId,await hash(access),name,phone).run();
+   const chatId=id(),access=id(),linkedUserId=user?.role==="customer"?user.id:null;await env.DB.prepare("INSERT INTO support_chats(id,access_hash,customer_name,customer_phone,customer_user_id) VALUES(?,?,?,?,?)").bind(chatId,await hash(access),name,phone,linkedUserId).run();
    await env.DB.prepare("INSERT INTO support_messages(id,chat_id,sender_type,message) VALUES(?,?,?,?)").bind(id(),chatId,"customer",message).run();
    return json({ok:true,chat_id:chatId,access_token:access,messages:[{sender_type:"customer",message,created_at:new Date().toISOString()}]},201);
   }
   if(path==="/api/support/messages"&&method==="GET"){
-   await env.DB.prepare("CREATE TABLE IF NOT EXISTS support_chats (id TEXT PRIMARY KEY, access_hash TEXT NOT NULL, customer_name TEXT NOT NULL, customer_phone TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'open', created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT NOT NULL DEFAULT (datetime('now')))").run();
-   await env.DB.prepare("CREATE TABLE IF NOT EXISTS support_messages (id TEXT PRIMARY KEY, chat_id TEXT NOT NULL, sender_type TEXT NOT NULL CHECK(sender_type IN ('customer','executive')), message TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT (datetime('now')))").run();
+   await ensureSupportTables(env.DB);
    const chatId=url.searchParams.get("chat_id")||"",token=request.headers.get("x-support-token")||"";
    if(!chatId||!token)return json({error:"Support conversation credentials are required."},401);
    const chat=await env.DB.prepare("SELECT id,status FROM support_chats WHERE id=? AND access_hash=?").bind(chatId,await hash(token)).first();
@@ -465,14 +467,14 @@ async function handleRequest({request,env}) {
   if(path==="/api/admin/support/messages"&&method==="GET"){
    if(!user||user.role!=="admin"||String(user.email||"").trim().toLowerCase()!=="optombadalmohanty@gmail.com")return json({error:"Main administrator access required."},403);
    const chatId=url.searchParams.get("chat_id")||"";
+   await ensureSupportTables(env.DB);await ensureAccountStatus(env.DB);const linked=await env.DB.prepare("SELECT c.id FROM support_chats c LEFT JOIN users u ON u.id=c.customer_user_id WHERE c.id=? AND (c.customer_user_id IS NULL OR COALESCE(u.account_status,'active')='active')").bind(chatId).first();if(!linked)return json({error:"This conversation is unavailable in routine support access."},404);
    const rows=await env.DB.prepare("SELECT sender_type,message,created_at FROM support_messages WHERE chat_id=? ORDER BY created_at,id LIMIT 200").bind(chatId).all();
    return json({messages:rows.results});
   }
   if(path==="/api/admin/support/chats"&&(method==="GET"||method==="POST")){
    if(!user||user.role!=="admin"||String(user.email||"").trim().toLowerCase()!=="optombadalmohanty@gmail.com")return json({error:"Main administrator access required."},403);
-   await env.DB.prepare("CREATE TABLE IF NOT EXISTS support_chats (id TEXT PRIMARY KEY, access_hash TEXT NOT NULL, customer_name TEXT NOT NULL, customer_phone TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'open', created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT NOT NULL DEFAULT (datetime('now')))").run();
-   await env.DB.prepare("CREATE TABLE IF NOT EXISTS support_messages (id TEXT PRIMARY KEY, chat_id TEXT NOT NULL, sender_type TEXT NOT NULL CHECK(sender_type IN ('customer','executive')), message TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT (datetime('now')))").run();
-   if(method==="GET"){const rows=await env.DB.prepare("SELECT c.id,c.customer_name,c.customer_phone,c.status,c.created_at,c.updated_at,(SELECT message FROM support_messages m WHERE m.chat_id=c.id ORDER BY m.created_at DESC,m.id DESC LIMIT 1) AS last_message,(SELECT COUNT(*) FROM support_messages m WHERE m.chat_id=c.id AND m.sender_type='customer') AS customer_messages FROM support_chats c ORDER BY c.updated_at DESC LIMIT 100").all();return json({chats:rows.results});}
+   await ensureSupportTables(env.DB);
+   if(method==="GET"){await ensureAccountStatus(env.DB);const rows=await env.DB.prepare("SELECT c.id,c.customer_name,c.customer_phone,c.customer_user_id,CASE WHEN c.customer_user_id IS NULL THEN 'unlinked_legacy' ELSE 'linked' END AS account_link,(SELECT message FROM support_messages m WHERE m.chat_id=c.id ORDER BY m.created_at DESC,m.id DESC LIMIT 1) AS last_message,(SELECT COUNT(*) FROM support_messages m WHERE m.chat_id=c.id AND m.sender_type='customer') AS customer_messages,c.status,c.created_at,c.updated_at FROM support_chats c LEFT JOIN users u ON u.id=c.customer_user_id WHERE c.customer_user_id IS NULL OR COALESCE(u.account_status,'active')='active' ORDER BY c.updated_at DESC LIMIT 100").all();return json({chats:rows.results});}
    const x=await body(request),chatId=String(x?.chat_id||""),message=String(x?.message||"").trim();
    if(!chatId||!message||message.length>2000)return json({error:"Enter a reply."},400);
    const chat=await env.DB.prepare("SELECT id FROM support_chats WHERE id=? AND status='open'").bind(chatId).first();if(!chat)return json({error:"Open conversation not found."},404);
