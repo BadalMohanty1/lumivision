@@ -242,7 +242,7 @@ test("retained record endpoints paginate, audit before reading, and minimise ret
   const ordersEnd = api.indexOf('if(path==="/api/admin/retained-support-chats"', ordersStart);
   const orders = api.slice(ordersStart, ordersEnd);
   assert.doesNotMatch(orders, /SELECT[^"]*notes/);
-  assert.ok(orders.includes("items.filter"));
+  assert.ok(orders.includes("parsed.filter"));
 });
 
 test("deletion fulfilment uses a unique guarded token for concurrent request protection", async () => {
