@@ -662,7 +662,7 @@ async function handleRequest({request,env}) {
     return json({ok:true,message:"Consent status recorded."});
    }
    const email=(url.searchParams.get("email")||"").trim().toLowerCase();if(!validEmail(email))return json({error:"Enter a valid patient email."},400);
-   const patient=await env.DB.prepare("SELECT id FROM users WHERE email=? AND role='customer'").bind(email).first();if(!patient)return json({error:"Patient account not found."},404);
+   const patient=await env.DB.prepare("SELECT id,account_status FROM users WHERE email=? AND role='customer'").bind(email).first();if(!patient)return json({error:"Patient account not found."},404);if(patient.account_status==="closed")return json({error:"Consent records for this closed account are unavailable through routine access."},403);
    const rows=await env.DB.prepare("SELECT consent_type,status,notes,updated_at FROM patient_consents WHERE patient_user_id=? ORDER BY consent_type").bind(patient.id).all();
    await logPatientAudit(env.DB,user.id,"patient_consent_view",patient.id,"");
    return json({consents:rows.results});
