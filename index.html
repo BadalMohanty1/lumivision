@@ -907,7 +907,7 @@ appointmentDate.addEventListener('change',refreshAppointmentSlots);
 // Android Chrome may commit a native date-picker selection on blur rather than input.
 appointmentDate.addEventListener('blur',()=>{if(appointmentDate.value&&appointmentTime.options.length<=1)refreshAppointmentSlots()});
 appointmentTime.addEventListener('focus',()=>{if(appointmentDate.value&&appointmentTime.options.length<=1)refreshAppointmentSlots()});
-$('load-times').addEventListener('click',()=>refreshAppointmentSlots());
+// Slot button is handled by the isolated delegated handler below.
 appointmentDate.addEventListener('click',()=>{appointmentTime.innerHTML='<option value="">Select date, then tap Load available times</option>';appointmentTime.disabled=true});
 document.getElementById('booking').addEventListener('submit',async function(e){
  e.preventDefault();const status=document.getElementById('booking-message');
@@ -920,6 +920,45 @@ document.getElementById('booking').addEventListener('submit',async function(e){
 $('appointment-success-close').addEventListener('click',()=>{$('appointment-success').hidden=true;$('appointment-success').style.display='none'});$('appointment-success').addEventListener('click',e=>{if(e.target===$('appointment-success')){$('appointment-success').hidden=true;$('appointment-success').style.display='none'}});
 function prefillAppointmentContact(){if(!lvUser)return;$('name').value=lvUser.name||'';$('phone').value=lvUser.phone||'';$('booking-email').value=lvUser.email||''}
 prefillAppointmentContact();</script>
+<script>
+/* Isolated appointment-slot button handler: remains functional even if an earlier optional page script fails. */
+document.addEventListener('click', async function(event) {
+ const button=event.target.closest('#load-times');
+ if(!button) return;
+ event.preventDefault();
+ const dateInput=document.getElementById('date');
+ const timeSelect=document.getElementById('time');
+ const status=document.getElementById('booking-message');
+ if(!dateInput || !timeSelect || !status) return;
+ const date=dateInput.value;
+ if(!date){status.textContent='Please select your preferred date first.';timeSelect.innerHTML='<option value="">Choose a date first</option>';timeSelect.disabled=true;return;}
+ button.disabled=true;
+ button.textContent='LOADING TIMES…';
+ timeSelect.disabled=true;
+ timeSelect.innerHTML='<option value="">Loading available times…</option>';
+ status.textContent='Checking appointment times for '+date+'…';
+ try {
+  const response=await fetch('/api/appointment-slots?date='+encodeURIComponent(date),{method:'GET',credentials:'same-origin',cache:'no-store',headers:{'Accept':'application/json'}});
+  const data=await response.json().catch(()=>({error:'The server returned an unreadable response.'}));
+  if(!response.ok) throw new Error(data.error||('Server error ('+response.status+').'));
+  if(!Array.isArray(data.slots)) throw new Error('The server response did not contain appointment slots.');
+  const available=data.slots.filter(slot=>slot && slot.available && typeof slot.time==='string');
+  timeSelect.innerHTML='<option value="">Choose an available time</option>'+data.slots.map(slot=>{
+   const label=slot.status==='requested'?' · Awaiting review':slot.status==='confirmed'?' · Booked':slot.status==='blocked'?' · Unavailable':' · Available';
+   return '<option value="'+String(slot.time).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))+'" '+(!slot.available?'disabled':'')+'>'+slot.time+label+'</option>';
+  }).join('');
+  timeSelect.disabled=available.length===0;
+  status.textContent=available.length?'Available times are shown below. Your selected time remains subject to clinic confirmation.':'No appointment times are available on this date. Please choose another date or contact the clinic.';
+ } catch(error) {
+  timeSelect.innerHTML='<option value="">Could not load times</option>';
+  timeSelect.disabled=true;
+  status.textContent='Could not load appointment times: '+error.message+' Please contact LUMIVISION at +91 93485 28182.';
+ } finally {
+  button.disabled=false;
+  button.textContent='LOAD AVAILABLE TIMES';
+ }
+}, true);
+</script>
 <!-- LUMIVISION luxury storefront release: 2026-12-03 -->
 
 <style>
