@@ -53,6 +53,10 @@ async function decryptPatientRecord(ivText,cipherText,secret){
  const plain=await crypto.subtle.decrypt({name:"AES-GCM",iv:from(ivText)},key,from(cipherText));
  return JSON.parse(new TextDecoder().decode(plain));
 }
+async function ensureAccountStatus(DB){
+ const info=await DB.prepare("PRAGMA table_info(users)").all();
+ if(!info.results.some(c=>c.name==="account_status"))await DB.prepare("ALTER TABLE users ADD COLUMN account_status TEXT NOT NULL DEFAULT 'active' CHECK(account_status IN ('active','closed'))").run();
+}
 async function ensurePatientRecords(DB){
  await DB.prepare("CREATE TABLE IF NOT EXISTS patient_records (id TEXT PRIMARY KEY,patient_user_id TEXT NOT NULL,created_by TEXT NOT NULL,record_date TEXT NOT NULL,record_type TEXT NOT NULL,iv TEXT NOT NULL,ciphertext TEXT NOT NULL,created_at TEXT NOT NULL DEFAULT (datetime('now')),updated_at TEXT NOT NULL DEFAULT (datetime('now')))").run();
  await DB.prepare("CREATE INDEX IF NOT EXISTS idx_patient_records_user_date ON patient_records(patient_user_id,record_date DESC)").run();
@@ -70,9 +74,9 @@ async function finalizePatientAccountDeletion(DB,requestId,userId,adminId,note){
  // Replace authentication identifiers and revoke access; clear direct contact data from operational records.
  const patient=await DB.prepare("SELECT id,role,email FROM users WHERE id=?").bind(userId).first();
  if(!patient||patient.role!=="customer")throw new Error("Patient account is unavailable or is not a customer account.");
- await ensureAppointmentDetails(DB);await ensurePatientRecords(DB);await ensurePhase7(DB);await ensurePhase8(DB);await ensureBilling(DB);await ensureLoyalty(DB);
+ await ensureAccountStatus(DB);await ensureAppointmentDetails(DB);await ensurePatientRecords(DB);await ensurePhase7(DB);await ensurePhase8(DB);await ensureBilling(DB);await ensureLoyalty(DB);
  await DB.prepare("CREATE TABLE IF NOT EXISTS password_resets (id TEXT PRIMARY KEY,user_id TEXT NOT NULL,token_hash TEXT NOT NULL UNIQUE,expires_at TEXT NOT NULL,used_at TEXT,created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)").run();
- await DB.prepare("CREATE TABLE IF NOT EXISTS newsletter_subscribers (email TEXT PRIMARY KEY COLLATE NOCASE, consent_at TEXT NOT NULL DEFAULT (datetime('now')), source TEXT NOT NULL DEFAULT ('website'), status TEXT NOT NULL DEFAULT ('subscribed'))").run();
+ await env.DB.prepare("CREATE TABLE IF NOT EXISTS newsletter_subscribers (email TEXT PRIMARY KEY COLLATE NOCASE, consent_at TEXT NOT NULL DEFAULT (datetime('now')), source TEXT NOT NULL DEFAULT ('website'), status TEXT NOT NULL DEFAULT ('subscribed'))").run();
  const replacementEmail="closed+"+userId.replace(/[^a-zA-Z0-9_-]/g,"").slice(0,80)+"@deleted.invalid";
  const randomSalt=id(),randomPassword=id()+id(),replacementHash=await passwordHash(randomPassword,randomSalt);
  const statements=[
@@ -86,7 +90,7 @@ async function finalizePatientAccountDeletion(DB,requestId,userId,adminId,note){
   DB.prepare("UPDATE billing_invoices SET customer_name='Former patient',customer_email=NULL,customer_phone=NULL,notes=NULL WHERE patient_user_id=?").bind(userId),
   DB.prepare("UPDATE loyalty_memberships SET status='withdrawn',updated_at=datetime('now') WHERE customer_user_id=?").bind(userId),
   DB.prepare("UPDATE account_deletion_requests SET patient_message='',admin_note=CASE WHEN id=? THEN ? ELSE admin_note END WHERE user_id=?").bind(requestId,"Account access closed; direct contact data cleared from eligible records. Retained records remain restricted.",userId),
-  DB.prepare("UPDATE users SET email=?,name='Closed account',phone=NULL,password_hash=?,password_salt=? WHERE id=? AND role='customer'").bind(replacementEmail,replacementHash,randomSalt,userId)
+  DB.prepare("UPDATE users SET email=?,name='Closed account',phone=NULL,password_hash=?,password_salt=?,account_status='closed' WHERE id=? AND role='customer'").bind(replacementEmail,replacementHash,randomSalt,userId)
  ];
  await DB.batch(statements);
  await logPatientAudit(DB,adminId,"account_deletion_data_minimised",userId,"request_id="+requestId+"; direct contact fields cleared where supported; retained source records require separate access-control review.");
@@ -374,8 +378,8 @@ async function handleRequest({request,env}) {
    const requestId=new URL(request.url).searchParams.get("id")||"";
    const requestRow=await env.DB.prepare("SELECT id,user_id,status FROM account_deletion_requests WHERE id=?").bind(requestId).first();
    if(!requestRow)return json({error:"Deletion request not found."},404);
-   await ensurePatientRecords(env.DB);await ensurePhase7(env.DB);await ensurePhase8(env.DB);await ensureBilling(env.DB);await ensureLoyalty(env.DB);
- await DB.prepare("CREATE TABLE IF NOT EXISTS password_resets (id TEXT PRIMARY KEY,user_id TEXT NOT NULL,token_hash TEXT NOT NULL UNIQUE,expires_at TEXT NOT NULL,used_at TEXT,created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)").run();
+   await ensureAccountStatus(env.DB);await ensurePatientRecords(env.DB);await ensurePhase7(env.DB);await ensurePhase8(env.DB);await ensureBilling(env.DB);await ensureLoyalty(env.DB);
+ await env.DB.prepare("CREATE TABLE IF NOT EXISTS password_resets (id TEXT PRIMARY KEY,user_id TEXT NOT NULL,token_hash TEXT NOT NULL UNIQUE,expires_at TEXT NOT NULL,used_at TEXT,created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)").run();
  await DB.prepare("CREATE TABLE IF NOT EXISTS newsletter_subscribers (email TEXT PRIMARY KEY COLLATE NOCASE, consent_at TEXT NOT NULL DEFAULT (datetime('now')), source TEXT NOT NULL DEFAULT ('website'), status TEXT NOT NULL DEFAULT ('subscribed'))").run();
    const uid=requestRow.user_id;
    const queries=[
@@ -419,7 +423,7 @@ async function handleRequest({request,env}) {
     return json({ok:true,status:"fulfilled",message:"Account sign-in has been disabled, sessions revoked and eligible direct contact fields cleared. Clinical and financial records were retained for controlled access; this is not a claim that all historical data has been erased."});
    }
    await env.DB.prepare("UPDATE account_deletion_requests SET status=?,admin_note=?,reviewed_by=?,updated_at=datetime('now'),reviewed_at=COALESCE(reviewed_at,datetime('now')) WHERE id=?").bind(status,note,user.id,requestId).run();
-   await ensurePhase7(env.DB);await logPatientAudit(env.DB,user.id,"account_deletion_"+status,current.user_id,"request_id="+requestId+"; note="+note.slice(0,220));
+   await ensurePhase7(env.DB);await logPatientAudit(env.DB,user.id,"account_deletion_"+status,current.user_id,"request_id="+requestId);
    return json({ok:true,status,message:"Deletion request review status updated."});
   }
 
@@ -495,7 +499,7 @@ async function handleRequest({request,env}) {
   if(path==="/api/admin/loyalty"&&method==="GET"){
    if(!user||user.role!=="admin")return json({error:"Administrator access required."},403);await ensureLoyalty(env.DB);
    const q=(url.searchParams.get("q")||"").trim().slice(0,100),like="%"+q+"%";
-   const rows=await env.DB.prepare("SELECT u.id,u.name,u.email,u.phone,COALESCE(m.status,'not_enrolled') AS membership_status,COALESCE(SUM(t.points),0) AS points,COALESCE(SUM(CASE WHEN t.points>0 THEN t.points ELSE 0 END),0) AS earned,COALESCE(SUM(CASE WHEN t.points<0 THEN -t.points ELSE 0 END),0) AS redeemed FROM users u LEFT JOIN loyalty_transactions t ON t.customer_user_id=u.id LEFT JOIN loyalty_memberships m ON m.customer_user_id=u.id WHERE u.role='customer' AND (?='' OR u.name LIKE ? OR u.email LIKE ? OR COALESCE(u.phone,'') LIKE ?) GROUP BY u.id ORDER BY points DESC,u.name LIMIT 100").bind(q,like,like,like).all();
+   const rows=await env.DB.prepare("SELECT u.id,u.name,u.email,u.phone,COALESCE(m.status,'not_enrolled') AS membership_status,COALESCE(SUM(t.points),0) AS points,COALESCE(SUM(CASE WHEN t.points>0 THEN t.points ELSE 0 END),0) AS earned,COALESCE(SUM(CASE WHEN t.points<0 THEN -t.points ELSE 0 END),0) AS redeemed FROM users u LEFT JOIN loyalty_transactions t ON t.customer_user_id=u.id LEFT JOIN loyalty_memberships m ON m.customer_user_id=u.id WHERE u.role='customer' AND COALESCE(u.account_status,'active')='active' AND (?='' OR u.name LIKE ? OR u.email LIKE ? OR COALESCE(u.phone,'') LIKE ?) GROUP BY u.id ORDER BY points DESC,u.name LIMIT 100").bind(q,like,like,like).all();
    return json({customers:(rows.results||[]).map(r=>({...r,tier:loyaltyTier(Number(r.points||0))}))});
   }
   if(path==="/api/admin/loyalty/adjust"&&method==="POST"){
@@ -585,11 +589,13 @@ async function handleRequest({request,env}) {
    await ensurePatientRecords(env.DB);await ensurePhase7(env.DB);
    if(method==="POST"){
     if(user.role!=="admin")return json({error:"Only the optometry administrator can create clinical records."},403);
+    await ensureAccountStatus(env.DB);
     const x=await body(request);
     const required=["patient_email","record_date","record_type","od_sph","od_cyl","od_axis","os_sph","os_cyl","os_axis","add","pd","visual_acuity_od","visual_acuity_os","iop_od","iop_os","anterior_segment","posterior_segment","assessment","plan","referral","clinical_notes"];
     if(!x||required.some(k=>typeof x[k]!=="string"||x[k].length>2000)||!validEmail(x.patient_email)||!/^\d{4}-\d{2}-\d{2}$/.test(x.record_date)||!["spectacle_prescription","contact_lens","comprehensive_exam","follow_up"].includes(x.record_type))return json({error:"Complete the required patient and examination fields."},400);
-    const patient=await env.DB.prepare("SELECT id,name,email FROM users WHERE email=?").bind(x.patient_email.trim().toLowerCase()).first();
+    const patient=await env.DB.prepare("SELECT id,name,email,account_status FROM users WHERE email=? AND role='customer'").bind(x.patient_email.trim().toLowerCase()).first();
     if(!patient)return json({error:"No customer account found for that email. Ask the patient to register first."},404);
+    if(patient.account_status==="closed")return json({error:"Clinical records for this closed account are retained but unavailable through routine access."},403);
     if(!env.PATIENT_RECORDS_KEY)return json({error:"Clinical record encryption is not configured. Add the PATIENT_RECORDS_KEY Cloudflare secret first."},503);
     const extra=["practitioner_name","practitioner_registration","cl_od_power","cl_od_cyl","cl_od_axis","cl_os_power","cl_os_cyl","cl_os_axis","cl_bc","cl_dia","cl_brand","cl_schedule","cl_instructions","follow_up_date","follow_up_recommendation"];if(extra.some(k=>x[k]!==undefined&&(typeof x[k]!=="string"||x[k].length>2000)))return json({error:"Check practitioner, contact lens and follow-up details."},400);if(x.follow_up_date&&!/^\d{4}-\d{2}-\d{2}$/.test(x.follow_up_date))return json({error:"Enter a valid follow-up date."},400);const payload={patient_name:patient.name,patient_email:patient.email,od_sph:x.od_sph,od_cyl:x.od_cyl,od_axis:x.od_axis,os_sph:x.os_sph,os_cyl:x.os_cyl,os_axis:x.os_axis,add:x.add,pd:x.pd,visual_acuity_od:x.visual_acuity_od,visual_acuity_os:x.visual_acuity_os,iop_od:x.iop_od,iop_os:x.iop_os,anterior_segment:x.anterior_segment,posterior_segment:x.posterior_segment,assessment:x.assessment,plan:x.plan,referral:x.referral,clinical_notes:x.clinical_notes,practitioner_name:x.practitioner_name||"",practitioner_registration:x.practitioner_registration||"",cl_od_power:x.cl_od_power||"",cl_od_cyl:x.cl_od_cyl||"",cl_od_axis:x.cl_od_axis||"",cl_os_power:x.cl_os_power||"",cl_os_cyl:x.cl_os_cyl||"",cl_os_axis:x.cl_os_axis||"",cl_bc:x.cl_bc||"",cl_dia:x.cl_dia||"",cl_brand:x.cl_brand||"",cl_schedule:x.cl_schedule||"",cl_instructions:x.cl_instructions||"",follow_up_date:x.follow_up_date||"",follow_up_recommendation:x.follow_up_recommendation||""};
     const encrypted=await encryptPatientRecord(payload,env.PATIENT_RECORDS_KEY),rid=id();
@@ -597,9 +603,10 @@ async function handleRequest({request,env}) {
     await logPatientAudit(env.DB,user.id,"clinical_record_created",patient.id,"record_type="+x.record_type+";date="+x.record_date);
     return json({ok:true,id:rid,message:"Encrypted clinical record saved."},201);
    }
+   await ensureAccountStatus(env.DB);
    const target=user.role==="admin"?(url.searchParams.get("email")||"").trim().toLowerCase():user.email;
    let patientId=user.id;
-   if(user.role==="admin"&&target){const p=await env.DB.prepare("SELECT id FROM users WHERE email=?").bind(target).first();if(!p)return json({records:[]});patientId=p.id;}
+   if(user.role==="admin"&&target){const p=await env.DB.prepare("SELECT id,account_status FROM users WHERE email=? AND role='customer'").bind(target).first();if(!p)return json({records:[]});if(p.account_status==="closed")return json({error:"Retained records for this closed account are unavailable through routine access."},403);patientId=p.id;}
    const rows=await env.DB.prepare("SELECT id,patient_user_id,record_date,record_type,iv,ciphertext,created_at FROM patient_records WHERE patient_user_id=? ORDER BY record_date DESC,created_at DESC LIMIT 100").bind(patientId).all();
    if(rows.results.length&&!env.PATIENT_RECORDS_KEY)return json({error:"Clinical record encryption key is not configured."},503);
    const records=[];for(const r of rows.results){try{records.push({id:r.id,record_date:r.record_date,record_type:r.record_type,created_at:r.created_at,...await decryptPatientRecord(r.iv,r.ciphertext,env.PATIENT_RECORDS_KEY)})}catch(e){console.error("Clinical record decrypt failed",r.id);return json({error:"A clinical record could not be decrypted. Check PATIENT_RECORDS_KEY; do not change or rotate it."},500)}}
@@ -621,8 +628,10 @@ async function handleRequest({request,env}) {
    await ensurePhase7(env.DB);await ensurePatientRecords(env.DB);
    const email=(url.searchParams.get("email")||"").trim().toLowerCase();
    if(!validEmail(email))return json({error:"Enter a valid registered patient email."},400);
-   const patient=await env.DB.prepare("SELECT id,name,email,phone,created_at FROM users WHERE email=? AND role='customer'").bind(email).first();
+   await ensureAccountStatus(env.DB);
+   const patient=await env.DB.prepare("SELECT id,name,email,phone,created_at,account_status FROM users WHERE email=? AND role='customer'").bind(email).first();
    if(!patient)return json({error:"Patient account not found."},404);
+   if(patient.account_status==="closed")return json({error:"Retained records for this closed account are unavailable through routine access."},403);
    const [ap,ord,rec,cons]=await Promise.all([
     env.DB.prepare("SELECT id,service,preferred_date,preferred_time,status,notes,created_at FROM appointments WHERE user_id=? ORDER BY created_at DESC LIMIT 100").bind(patient.id).all(),
     env.DB.prepare("SELECT id,items_json,total_amount,status,created_at FROM orders WHERE user_id=? ORDER BY created_at DESC LIMIT 100").bind(patient.id).all(),
@@ -655,7 +664,7 @@ async function handleRequest({request,env}) {
    if(!user||user.role!=="admin")return json({error:"Administrator access required."},403);
    await ensurePatientRecords(env.DB);await ensurePhase7(env.DB);
    if(!env.PATIENT_RECORDS_KEY)return json({error:"Clinical record encryption key is not configured."},503);
-   const rows=await env.DB.prepare("SELECT pr.id,pr.patient_user_id,pr.record_date,pr.record_type,pr.iv,pr.ciphertext,u.name,u.email,u.phone FROM patient_records pr JOIN users u ON u.id=pr.patient_user_id ORDER BY pr.record_date DESC LIMIT 500").all();
+   const rows=await env.DB.prepare("SELECT pr.id,pr.patient_user_id,pr.record_date,pr.record_type,pr.iv,pr.ciphertext,u.name,u.email,u.phone FROM patient_records pr JOIN users u ON u.id=pr.patient_user_id WHERE COALESCE(u.account_status,'active')='active' ORDER BY pr.record_date DESC LIMIT 500").all();
    const today=new Date().toISOString().slice(0,10),items=[];
    for(const row of rows.results){try{const data=await decryptPatientRecord(row.iv,row.ciphertext,env.PATIENT_RECORDS_KEY);if(data.follow_up_date)items.push({record_id:row.id,patient_user_id:row.patient_user_id,name:row.name,email:row.email,phone:row.phone,record_date:row.record_date,follow_up_date:data.follow_up_date,recommendation:data.follow_up_recommendation||"",status:data.follow_up_date<today?"overdue":data.follow_up_date===today?"due_today":"upcoming"});}catch(e){console.error("Follow-up decrypt failed",row.id);}}
    items.sort((a,b)=>a.follow_up_date.localeCompare(b.follow_up_date));
@@ -679,8 +688,10 @@ async function handleRequest({request,env}) {
    await ensurePhase7(env.DB);await ensurePhase8(env.DB);
    const x=await body(request),email=String(x?.email||"").trim().toLowerCase(),type=x?.notification_type;
    if(!validEmail(email)||!["appointment_confirmation","follow_up_reminder"].includes(type))return json({error:"Enter a registered patient email and a supported notification type."},400);
-   const patient=await env.DB.prepare("SELECT id,name,phone FROM users WHERE email=? AND role='customer'").bind(email).first();
+   await ensureAccountStatus(env.DB);
+   const patient=await env.DB.prepare("SELECT id,name,phone,account_status FROM users WHERE email=? AND role='customer'").bind(email).first();
    if(!patient)return json({error:"Patient account not found."},404);
+   if(patient.account_status==="closed")return json({error:"Notifications are disabled for this closed account."},403);
    const consent=await env.DB.prepare("SELECT status FROM patient_consents WHERE patient_user_id=? AND consent_type='whatsapp_notifications'").bind(patient.id).first();
    if(!consent||consent.status!=="granted")return json({error:"WhatsApp notification consent is not recorded as granted. Obtain and record the patient's permission first."},403);
    let appointmentPhone=null,template="",parameters=[],relatedId=null;
