@@ -164,6 +164,22 @@ async function requireAuth(req,env){const user=await auth(req,env);return user}
 async function handleRequest({request,env}) {
  if(!env.DB)return json({error:"Authentication database is not connected yet. Please finish the Cloudflare D1 setup."},503);
  const url=new URL(request.url), path=url.pathname.replace(/\/$/,""), method=request.method;
+ if(path==="/api/visitor-count"&&method==="GET"){
+  try{
+   await env.DB.prepare("CREATE TABLE IF NOT EXISTS website_stats (stat_key TEXT PRIMARY KEY, total_visitors INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL DEFAULT (datetime('now')))").run();
+   const existing=getCookie(request,"lv_visitor");
+   if(!existing){
+    await env.DB.prepare("INSERT INTO website_stats(stat_key,total_visitors) VALUES('unique_visitors',1) ON CONFLICT(stat_key) DO UPDATE SET total_visitors=total_visitors+1,updated_at=datetime('now')").run();
+   }else{
+    await env.DB.prepare("INSERT OR IGNORE INTO website_stats(stat_key,total_visitors) VALUES('unique_visitors',0)").run();
+   }
+   const row=await env.DB.prepare("SELECT total_visitors FROM website_stats WHERE stat_key='unique_visitors'").first();
+   const headers={"content-type":"application/json; charset=utf-8","cache-control":"no-store"};
+   if(!existing)headers["set-cookie"]="lv_visitor="+id()+"; Path=/; Max-Age=31536000; Secure; SameSite=Lax";
+   return new Response(JSON.stringify({ok:true,total:Number(row?.total_visitors||0)}),{status:200,headers});
+  }catch(e){console.error("Visitor counter failed",e);return json({error:"Visitor count is temporarily unavailable."},503)}
+ }
+
  if(!path.startsWith("/api/"))return new Response("Not found",{status:404});
  if(method!=="GET"&&path!=="/api/payments/webhook"&&!sameOrigin(request))return json({error:"Invalid request origin."},403);
   if(path==="/api/payments/webhook"&&method==="POST"){
