@@ -98,7 +98,7 @@ async function finalizePatientAccountDeletion(DB,requestId,userId,adminId,note){
  const gate="EXISTS(SELECT 1 FROM account_deletion_requests WHERE id=? AND user_id=? AND status='fulfilled' AND fulfillment_token=?)";
  const statements=[
   DB.prepare("UPDATE account_deletion_requests SET status='fulfilled',fulfillment_token=?,patient_message='',admin_note='Account access closed. Retained records require separate access-control and retention review.',reviewed_by=?,updated_at=datetime('now'),reviewed_at=COALESCE(reviewed_at,datetime('now')),fulfilled_at=datetime('now') WHERE id=? AND user_id=? AND status='processing' AND EXISTS(SELECT 1 FROM users WHERE id=? AND role='customer' AND COALESCE(account_status,'active')='active')").bind(fulfillmentToken,adminId,requestId,userId,userId),
-  DB.prepare("UPDATE support_chats SET status='closed',updated_at=datetime('now') WHERE (customer_user_id=? OR id IN (SELECT chat_id FROM account_deletion_support_reviews WHERE request_id=? AND decision='belongs_to_patient')) AND "+gate).bind(userId,requestId,requestId,userId,fulfillmentToken),
+  DB.prepare("UPDATE support_chats SET status='closed',customer_user_id=?,customer_name='Former patient',customer_phone='',updated_at=datetime('now') WHERE (customer_user_id=? OR id IN (SELECT chat_id FROM account_deletion_support_reviews WHERE request_id=? AND decision='belongs_to_patient')) AND "+gate).bind(userId,userId,requestId,requestId,userId,fulfillmentToken),
   DB.prepare("DELETE FROM sessions WHERE user_id=? AND "+gate).bind(userId,requestId,userId,fulfillmentToken),
   DB.prepare("DELETE FROM password_resets WHERE user_id=? AND "+gate).bind(userId,requestId,userId,fulfillmentToken),
   DB.prepare("DELETE FROM newsletter_subscribers WHERE lower(email)=lower(?) AND "+gate).bind(patient.email,requestId,userId,fulfillmentToken),
@@ -735,6 +735,24 @@ async function handleRequest({request,env}) {
    const orders=(rows.results||[]).map(row=>{let items=[];try{items=JSON.parse(row.items_json||"[]")}catch{}return {id:row.id,items,total_amount:row.total_amount,status:row.status,created_at:row.created_at}});
    await logPatientAudit(env.DB,user.id,"retained_orders_access",patient.id,"reason="+reason+";order_count="+orders.length);
    return json({orders,access_notice:"Restricted retained-order access was logged. Payment gateway identifiers and order-note payloads are not included."});
+  }
+  if(path==="/api/admin/retained-support-chats"&&method==="GET"){
+   if(!user||user.role!=="admin")return json({error:"Administrator access required."},403);
+   const targetId=String(url.searchParams.get("user_id")||"").trim();
+   const reason=String(url.searchParams.get("reason")||"").trim();
+   if(!targetId||targetId.length>128||reason.length<20||reason.length>500)return json({error:"Provide a patient user ID and a specific access reason of 20–500 characters."},400);
+   await ensureAccountStatus(env.DB);await ensureSupportTables(env.DB);await ensurePhase7(env.DB);
+   const patient=await env.DB.prepare("SELECT id,account_status FROM users WHERE id=? AND role='customer'").bind(targetId).first();
+   if(!patient)return json({error:"Patient account not found."},404);
+   if(patient.account_status!=="closed")return json({error:"This controlled route is only for retained support conversations of closed accounts."},409);
+   const rows=await env.DB.prepare("SELECT id,status,created_at,updated_at FROM support_chats WHERE customer_user_id=? ORDER BY created_at DESC LIMIT 100").bind(patient.id).all();
+   const chats=[];
+   for(const row of rows.results||[]){
+    const messages=await env.DB.prepare("SELECT id,sender_type,message,created_at FROM support_messages WHERE chat_id=? ORDER BY created_at,id LIMIT 200").bind(row.id).all();
+    chats.push({...row,messages:messages.results||[]});
+   }
+   await logPatientAudit(env.DB,user.id,"retained_support_chats_access",patient.id,"reason="+reason+";chat_count="+chats.length);
+   return json({chats,access_notice:"Restricted retained-support conversation access was logged. Use only for the documented legal or regulatory purpose."});
   }
   if(path==="/api/admin/patient-timeline"&&method==="GET"){
    if(!user||user.role!=="admin")return json({error:"Administrator access required."},403);
