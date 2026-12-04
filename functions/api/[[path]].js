@@ -68,7 +68,7 @@ async function logPatientAudit(DB,actor,action,target,details=""){
 async function finalizePatientAccountDeletion(DB,requestId,userId,adminId,note){
  // Preserve the stable user ID so retained clinical and financial records remain referentially intact.
  // Replace authentication identifiers and revoke access; clear direct contact data from operational records.
- const patient=await DB.prepare("SELECT id,role FROM users WHERE id=?").bind(userId).first();
+ const patient=await DB.prepare("SELECT id,role,email FROM users WHERE id=?").bind(userId).first();
  if(!patient||patient.role!=="customer")throw new Error("Patient account is unavailable or is not a customer account.");
  await ensureAppointmentDetails(DB);await ensurePatientRecords(DB);await ensurePhase7(DB);await ensurePhase8(DB);await ensureBilling(DB);await ensureLoyalty(DB);
  await DB.prepare("CREATE TABLE IF NOT EXISTS password_resets (id TEXT PRIMARY KEY,user_id TEXT NOT NULL,token_hash TEXT NOT NULL UNIQUE,expires_at TEXT NOT NULL,used_at TEXT,created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)").run();
@@ -77,6 +77,7 @@ async function finalizePatientAccountDeletion(DB,requestId,userId,adminId,note){
  const statements=[
   DB.prepare("DELETE FROM sessions WHERE user_id=?").bind(userId),
   DB.prepare("DELETE FROM password_resets WHERE user_id=?").bind(userId),
+  DB.prepare("DELETE FROM newsletter_subscribers WHERE lower(email)=lower(?)").bind(patient.email),
   DB.prepare("UPDATE appointments SET patient_name=NULL,patient_phone=NULL,patient_email=NULL,patient_age=NULL,patient_gender=NULL,notes=NULL WHERE user_id=?").bind(userId),
   DB.prepare("UPDATE orders SET notes=NULL WHERE user_id=?").bind(userId),
   DB.prepare("UPDATE patient_notifications SET recipient_phone='',error=NULL WHERE patient_user_id=?").bind(userId),
@@ -381,6 +382,10 @@ async function handleRequest({request,env}) {
     ["patient_consents","SELECT COUNT(*) AS n FROM patient_consents WHERE patient_user_id=?"],
     ["patient_notifications","SELECT COUNT(*) AS n FROM patient_notifications WHERE patient_user_id=?"],
     ["billing_invoices","SELECT COUNT(*) AS n FROM billing_invoices WHERE patient_user_id=?"],
+    ["billing_payments","SELECT COUNT(*) AS n FROM billing_payments p JOIN billing_invoices i ON i.id=p.invoice_id WHERE i.patient_user_id=?"],
+    ["newsletter_subscriptions","SELECT COUNT(*) AS n FROM newsletter_subscribers WHERE lower(email)=lower((SELECT email FROM users WHERE id=?))"],
+    ["active_sessions","SELECT COUNT(*) AS n FROM sessions WHERE user_id=?"],
+    ["password_reset_tokens","SELECT COUNT(*) AS n FROM password_resets WHERE user_id=?"],
     ["loyalty_membership","SELECT COUNT(*) AS n FROM loyalty_memberships WHERE customer_user_id=?"],
     ["loyalty_transactions","SELECT COUNT(*) AS n FROM loyalty_transactions WHERE customer_user_id=?"],
     ["audit_entries_as_actor","SELECT COUNT(*) AS n FROM patient_audit_logs WHERE actor_user_id=?"],
