@@ -72,7 +72,7 @@ async function logPatientAudit(DB,actor,action,target,details=""){
 async function finalizePatientAccountDeletion(DB,requestId,userId,adminId,note){
  // Preserve the stable user ID so retained clinical and financial records remain referentially intact.
  // Replace authentication identifiers and revoke access; clear direct contact data from operational records.
- const patient=await DB.prepare("SELECT id,role,email FROM users WHERE id=?").bind(userId).first();
+ const patient=await DB.prepare("SELECT id,role,email,phone FROM users WHERE id=?").bind(userId).first();
  if(!patient||patient.role!=="customer")throw new Error("Patient account is unavailable or is not a customer account.");
  await ensureAccountStatus(DB);await ensureAppointmentDetails(DB);await ensurePatientRecords(DB);await ensurePhase7(DB);await ensurePhase8(DB);await ensureBilling(DB);await ensureLoyalty(DB);
  await DB.prepare("CREATE TABLE IF NOT EXISTS password_resets (id TEXT PRIMARY KEY,user_id TEXT NOT NULL,token_hash TEXT NOT NULL UNIQUE,expires_at TEXT NOT NULL,used_at TEXT,created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)").run();
@@ -376,15 +376,21 @@ async function handleRequest({request,env}) {
   if(path==="/api/admin/account-deletion-request/inventory"&&method==="GET"){
    if(!user||user.role!=="admin")return json({error:"Administrator access required."},403);
    const requestId=new URL(request.url).searchParams.get("id")||"";
-   const requestRow=await env.DB.prepare("SELECT id,user_id,status FROM account_deletion_requests WHERE id=?").bind(requestId).first();
+   const requestRow=await env.DB.prepare("SELECT r.id,r.user_id,r.status,u.phone AS original_phone FROM account_deletion_requests r LEFT JOIN users u ON u.id=r.user_id WHERE r.id=?").bind(requestId).first();
    if(!requestRow)return json({error:"Deletion request not found."},404);
    await ensureAccountStatus(env.DB);await ensurePatientRecords(env.DB);await ensurePhase7(env.DB);await ensurePhase8(env.DB);await ensureBilling(env.DB);await ensureLoyalty(env.DB);
  await env.DB.prepare("CREATE TABLE IF NOT EXISTS password_resets (id TEXT PRIMARY KEY,user_id TEXT NOT NULL,token_hash TEXT NOT NULL UNIQUE,expires_at TEXT NOT NULL,used_at TEXT,created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)").run();
  await env.DB.prepare("CREATE TABLE IF NOT EXISTS newsletter_subscribers (email TEXT PRIMARY KEY COLLATE NOCASE, consent_at TEXT NOT NULL DEFAULT (datetime('now')), source TEXT NOT NULL DEFAULT ('website'), status TEXT NOT NULL DEFAULT ('subscribed'))").run();
+   await env.DB.prepare("CREATE TABLE IF NOT EXISTS support_chats (id TEXT PRIMARY KEY, access_hash TEXT NOT NULL, customer_name TEXT NOT NULL, customer_phone TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'open', created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT NOT NULL DEFAULT (datetime('now')))").run();
+   await env.DB.prepare("CREATE TABLE IF NOT EXISTS support_messages (id TEXT PRIMARY KEY, chat_id TEXT NOT NULL, sender_type TEXT NOT NULL CHECK(sender_type IN ('customer','executive')), message TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT (datetime('now')))").run();
    const uid=requestRow.user_id;
    const queries=[
     ["appointments","SELECT COUNT(*) AS n FROM appointments WHERE user_id=?"],
     ["orders","SELECT COUNT(*) AS n FROM orders WHERE user_id=?"],
+    ["wishlist_items","SELECT COUNT(*) AS n FROM wishlist WHERE user_id=?" ],
+    ["appointment_reminders","SELECT COUNT(*) AS n FROM appointment_reminder_log r JOIN appointments a ON a.id=r.appointment_id WHERE a.user_id=?" ],
+    ["support_chats_matching_phone","SELECT COUNT(*) AS n FROM support_chats WHERE customer_phone=?"],
+    ["support_messages_matching_phone","SELECT COUNT(*) AS n FROM support_messages m JOIN support_chats c ON c.id=m.chat_id WHERE c.customer_phone=?" ],
     ["encrypted_clinical_records","SELECT COUNT(*) AS n FROM patient_records WHERE patient_user_id=?"],
     ["patient_consents","SELECT COUNT(*) AS n FROM patient_consents WHERE patient_user_id=?"],
     ["patient_notifications","SELECT COUNT(*) AS n FROM patient_notifications WHERE patient_user_id=?"],
@@ -399,8 +405,8 @@ async function handleRequest({request,env}) {
     ["audit_entries_as_target","SELECT COUNT(*) AS n FROM patient_audit_logs WHERE target_user_id=?"]
    ];
    const counts={};
-   for(const [key,sql] of queries){const row=await env.DB.prepare(sql).bind(uid).first();counts[key]=Number(row?.n||0)}
-   const patient=await env.DB.prepare("SELECT id,name,email,phone,created_at FROM users WHERE id=? AND role='customer'").bind(uid).first();
+   for(const [key,sql] of queries){const value=key.includes("support_")?(requestRow.original_phone||""):uid;const row=await env.DB.prepare(sql).bind(value).first();counts[key]=Number(row?.n||0)}
+   const patient=await env.DB.prepare("SELECT id,name,email,phone,created_at,account_status FROM users WHERE id=? AND role='customer'").bind(uid).first();
    await logPatientAudit(env.DB,user.id,"account_deletion_inventory_view",uid,"request_id="+requestId);
    return json({request_id:requestId,status:requestRow.status,patient,counts,warning:"Inventory counts identify linked records; they do not determine which records may legally be erased. Review each category and applicable retention obligations before processing."});
   }
