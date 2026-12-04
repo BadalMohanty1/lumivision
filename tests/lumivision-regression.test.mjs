@@ -139,3 +139,18 @@ test("account closure and request fulfilment are committed in one guarded D1 bat
   assert.match(finalizer, /already closed/);
   assert.match(api, /await finalizePatientAccountDeletion\(env\.DB,requestId,current\.user_id,user\.id,note\)/);
 });
+
+test("privacy routes initialize their audit-log schema before recording access", async () => {
+  const api = await readFile(new URL("../functions/api/[[path]].js", import.meta.url), "utf8");
+  const routes = [
+    "/api/admin/account-deletion-request/support-review",
+    "/api/admin/retained-clinical-records",
+    "/api/admin/retained-financial-records",
+    "/api/admin/retained-orders"
+  ];
+  for (const route of routes) {
+    const start = api.indexOf('path==="' + route + '"');
+    assert.notEqual(start, -1, "missing route " + route);
+    assert.ok(api.slice(start, start + 1100).includes("ensurePhase7(env.DB)"), "audit schema not initialized in " + route);
+  }
+});
