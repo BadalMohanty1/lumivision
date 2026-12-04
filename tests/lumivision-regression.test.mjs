@@ -122,5 +122,20 @@ test("routine order and billing views exclude closed customer accounts", async (
   const api = await readFile(new URL("../functions/api/[[path]].js", import.meta.url), "utf8");
   assert.match(api, /COALESCE\(u\.account_status,'active'\)='active' ORDER BY o\.created_at DESC/);
   assert.match(api, /COALESCE\(u\.account_status,'active'\)='active' ORDER BY i\.created_at DESC/);
-  assert.match(api, /COALESCE\(u\.account_status,'active'\)='active'\)\.bind\(x\.order_id,user\.id\)/);
+  assert.match(api, /FROM sessions s JOIN users u ON u\.id=s\.user_id WHERE s\.token_hash=\? AND s\.expires_at>datetime\('now'\) AND COALESCE\(u\.account_status,'active'\)='active'/);
+  assert.match(api, /WHERE id=\? AND user_id=\?\)\.bind\(x\.order_id,user\.id\)/);
+});
+
+test("account closure and request fulfilment are committed in one guarded D1 batch", async () => {
+  const api = await readFile(new URL("../functions/api/[[path]].js", import.meta.url), "utf8");
+  const start = api.indexOf("async function finalizePatientAccountDeletion");
+  const end = api.indexOf("async function ensureLoyalty", start);
+  assert.ok(start >= 0 && end > start, "finalizer must exist");
+  const finalizer = api.slice(start, end);
+  assert.match(finalizer, /UPDATE account_deletion_requests SET status='fulfilled'/);
+  assert.match(finalizer, /status='processing'/);
+  assert.match(finalizer, /await DB\.batch\(statements\)/);
+  assert.match(finalizer, /results\?\.\[0\]\?\.meta\?\.changes/);
+  assert.match(finalizer, /already closed/);
+  assert.match(api, /await finalizePatientAccountDeletion\(env\.DB,requestId,current\.user_id,user\.id,note\)/);
 });
