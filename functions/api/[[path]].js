@@ -429,8 +429,8 @@ async function handleRequest({request,env}) {
     ["orders","SELECT COUNT(*) AS n FROM orders WHERE user_id=?"],
     ["wishlist_items","SELECT COUNT(*) AS n FROM wishlist WHERE user_id=?" ],
     ["appointment_reminders","SELECT COUNT(*) AS n FROM appointment_reminder_log r JOIN appointments a ON a.id=r.appointment_id WHERE a.user_id=?" ],
-    ["support_chats_matching_phone","SELECT COUNT(*) AS n FROM support_chats WHERE customer_phone=?"],
-    ["support_messages_matching_phone","SELECT COUNT(*) AS n FROM support_messages m JOIN support_chats c ON c.id=m.chat_id WHERE c.customer_phone=?" ],
+    ["support_chats_matching_phone","SELECT COUNT(*) AS n FROM support_chats WHERE customer_user_id=? OR (customer_user_id IS NULL AND ?<>'' AND customer_phone=?)"],
+    ["support_messages_matching_phone","SELECT COUNT(*) AS n FROM support_messages m JOIN support_chats c ON c.id=m.chat_id WHERE c.customer_user_id=? OR (c.customer_user_id IS NULL AND ?<>'' AND c.customer_phone=?)" ],
     ["encrypted_clinical_records","SELECT COUNT(*) AS n FROM patient_records WHERE patient_user_id=?"],
     ["patient_consents","SELECT COUNT(*) AS n FROM patient_consents WHERE patient_user_id=?"],
     ["patient_notifications","SELECT COUNT(*) AS n FROM patient_notifications WHERE patient_user_id=?"],
@@ -445,7 +445,12 @@ async function handleRequest({request,env}) {
     ["audit_entries_as_target","SELECT COUNT(*) AS n FROM patient_audit_logs WHERE target_user_id=?"]
    ];
    const counts={};
-   for(const [key,sql] of queries){const value=key.includes("support_")?(requestRow.original_phone||""):uid;const row=await env.DB.prepare(sql).bind(value).first();counts[key]=Number(row?.n||0)}
+   for(const [key,sql] of queries){
+    const row=key.startsWith("support_")
+     ?await env.DB.prepare(sql).bind(uid,requestRow.original_phone||"",requestRow.original_phone||"").first()
+     :await env.DB.prepare(sql).bind(uid).first();
+    counts[key]=Number(row?.n||0);
+   }
    const supportOffset=Math.max(0,Math.min(100000,Number(new URL(request.url).searchParams.get("offset")||0)||0));
    const supportWhere="(customer_user_id=? OR (?<>'' AND customer_user_id IS NULL AND customer_phone=?))";
    const supportTotal=await env.DB.prepare("SELECT COUNT(*) AS n FROM support_chats WHERE "+supportWhere).bind(uid,requestRow.original_phone||"",requestRow.original_phone||"").first();
