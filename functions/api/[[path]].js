@@ -96,19 +96,26 @@ async function finalizePatientAccountDeletion(DB,requestId,userId,adminId,note){
  const patient=await DB.prepare("SELECT id,role,email,phone,account_status FROM users WHERE id=?").bind(userId).first();
  if(!patient||patient.role!=="customer")throw new Error("Patient account is unavailable or is not a customer account.");
  if(patient.account_status==="closed")throw new Error("This account is already closed. Reconcile its deletion request before retrying; no further data changes were made.");
- await ensureAppointmentDetails(DB);await ensurePatientRecords(DB);await ensurePhase7(DB);await ensurePhase8(DB);await ensureBilling(DB);await ensureLoyalty(DB);await ensureSupportTables(DB);
+ await ensureAppointmentDetails(DB);await ensurePatientRecords(DB);await ensurePhase7(DB);await ensurePhase8(DB);await ensureAppointmentReminderLog(DB);await ensureBilling(DB);await ensureLoyalty(DB);await ensureSupportTables(DB);await ensureSecurity(DB);
  await DB.prepare("CREATE TABLE IF NOT EXISTS password_resets (id TEXT PRIMARY KEY,user_id TEXT NOT NULL,token_hash TEXT NOT NULL UNIQUE,expires_at TEXT NOT NULL,used_at TEXT,created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)").run();
  await DB.prepare("CREATE TABLE IF NOT EXISTS newsletter_subscribers (email TEXT PRIMARY KEY COLLATE NOCASE, consent_at TEXT NOT NULL DEFAULT (datetime('now')), source TEXT NOT NULL DEFAULT ('website'), status TEXT NOT NULL DEFAULT ('subscribed'))").run();
  await ensureAccountDeletionFulfillmentToken(DB);
  const fulfillmentToken=id();
  const replacementEmail="closed+"+userId.replace(/[^a-zA-Z0-9_-]/g,"").slice(0,80)+"@deleted.invalid";
  const randomSalt=id(),randomPassword=id()+id(),replacementHash=await passwordHash(randomPassword,randomSalt);
+ const sensitiveSubjectHashes=[
+  await hash("lv-subject:"+String(patient.email||"").trim().toLowerCase()),
+  await hash("lv-subject:"+String(userId||"").trim().toLowerCase())
+ ];
  const gate="EXISTS(SELECT 1 FROM account_deletion_requests WHERE id=? AND user_id=? AND status='fulfilled' AND fulfillment_token=?)";
  const statements=[
   DB.prepare("UPDATE account_deletion_requests SET status='fulfilled',fulfillment_token=?,original_phone=NULL,patient_message='',admin_note='Account access closed. Retained records require separate access-control and retention review.',reviewed_by=?,updated_at=datetime('now'),reviewed_at=COALESCE(reviewed_at,datetime('now')),fulfilled_at=datetime('now') WHERE id=? AND user_id=? AND status='processing' AND EXISTS(SELECT 1 FROM users WHERE id=? AND role='customer' AND COALESCE(account_status,'active')='active')").bind(fulfillmentToken,adminId,requestId,userId,userId),
   DB.prepare("UPDATE support_chats SET status='closed',customer_user_id=?,customer_name='Former patient',customer_phone='',updated_at=datetime('now') WHERE (customer_user_id=? OR id IN (SELECT chat_id FROM account_deletion_support_reviews WHERE request_id=? AND decision='belongs_to_patient')) AND "+gate).bind(userId,userId,requestId,requestId,userId,fulfillmentToken),
   DB.prepare("DELETE FROM sessions WHERE user_id=? AND "+gate).bind(userId,requestId,userId,fulfillmentToken),
   DB.prepare("DELETE FROM password_resets WHERE user_id=? AND "+gate).bind(userId,requestId,userId,fulfillmentToken),
+  DB.prepare("DELETE FROM wishlist WHERE user_id=? AND "+gate).bind(userId,requestId,userId,fulfillmentToken),
+  DB.prepare("DELETE FROM security_events WHERE subject_hash IN (?,?) AND "+gate).bind(sensitiveSubjectHashes[0],sensitiveSubjectHashes[1],requestId,userId,fulfillmentToken),
+  DB.prepare("UPDATE appointment_reminder_log SET last_error=NULL WHERE appointment_id IN (SELECT id FROM appointments WHERE user_id=?) AND "+gate).bind(userId,requestId,userId,fulfillmentToken),
   DB.prepare("DELETE FROM newsletter_subscribers WHERE lower(email)=lower(?) AND "+gate).bind(patient.email,requestId,userId,fulfillmentToken),
   DB.prepare("UPDATE appointments SET patient_name=NULL,patient_phone=NULL,patient_email=NULL,patient_age=NULL,patient_gender=NULL,notes=NULL WHERE user_id=? AND "+gate).bind(userId,requestId,userId,fulfillmentToken),
   DB.prepare("UPDATE orders SET notes=NULL WHERE user_id=? AND "+gate).bind(userId,requestId,userId,fulfillmentToken),
@@ -148,6 +155,9 @@ async function ensureBilling(DB){
 async function ensurePhase8(DB){
  await DB.prepare("CREATE TABLE IF NOT EXISTS patient_notifications (id TEXT PRIMARY KEY,patient_user_id TEXT NOT NULL,notification_type TEXT NOT NULL,recipient_phone TEXT NOT NULL,related_id TEXT,provider_message_id TEXT,status TEXT NOT NULL,error TEXT,sent_by TEXT NOT NULL,created_at TEXT NOT NULL DEFAULT (datetime('now')))").run();
  await DB.prepare("CREATE INDEX IF NOT EXISTS patient_notifications_patient_date ON patient_notifications(patient_user_id,created_at DESC)").run();
+}
+async function ensureAppointmentReminderLog(DB){
+ await DB.prepare("CREATE TABLE IF NOT EXISTS appointment_reminder_log (id TEXT PRIMARY KEY,appointment_id TEXT NOT NULL,reminder_type TEXT NOT NULL,status TEXT NOT NULL,attempts INTEGER NOT NULL DEFAULT 0,provider_message_id TEXT,last_error TEXT,updated_at TEXT NOT NULL DEFAULT (datetime('now')),sent_at TEXT,UNIQUE(appointment_id,reminder_type))").run();
 }
 function whatsappPhone(value){
  const digits=String(value||"").replace(/[^0-9]/g,"");
@@ -426,9 +436,9 @@ async function handleRequest({request,env}) {
    const requestId=new URL(request.url).searchParams.get("id")||"";
    await env.DB.prepare("CREATE TABLE IF NOT EXISTS account_deletion_requests (id TEXT PRIMARY KEY,user_id TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','verification_required','verified','processing','fulfilled','rejected')),patient_message TEXT NOT NULL DEFAULT '',admin_note TEXT NOT NULL DEFAULT '',reviewed_by TEXT,created_at TEXT NOT NULL DEFAULT (datetime('now')),updated_at TEXT NOT NULL DEFAULT (datetime('now')),reviewed_at TEXT,fulfilled_at TEXT)").run();
    await ensureAccountDeletionOriginalPhone(env.DB);
-    const requestRow=await env.DB.prepare("SELECT r.id,r.user_id,r.status,r.original_phone FROM account_deletion_requests r WHERE r.id=?").bind(requestId).first();
+    const requestRow=await env.DB.prepare("SELECT r.id,r.user_id,r.status,r.original_phone,u.email AS original_email FROM account_deletion_requests r LEFT JOIN users u ON u.id=r.user_id WHERE r.id=?").bind(requestId).first();
    if(!requestRow)return json({error:"Deletion request not found."},404);
-   await ensureAccountStatus(env.DB);await ensurePatientRecords(env.DB);await ensurePhase7(env.DB);await ensurePhase8(env.DB);await ensureBilling(env.DB);await ensureLoyalty(env.DB);
+   await ensureAccountStatus(env.DB);await ensurePatientRecords(env.DB);await ensurePhase7(env.DB);await ensurePhase8(env.DB);await ensureAppointmentReminderLog(env.DB);await ensureSecurity(env.DB);await ensureBilling(env.DB);await ensureLoyalty(env.DB);
  await env.DB.prepare("CREATE TABLE IF NOT EXISTS password_resets (id TEXT PRIMARY KEY,user_id TEXT NOT NULL,token_hash TEXT NOT NULL UNIQUE,expires_at TEXT NOT NULL,used_at TEXT,created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)").run();
  await env.DB.prepare("CREATE TABLE IF NOT EXISTS newsletter_subscribers (email TEXT PRIMARY KEY COLLATE NOCASE, consent_at TEXT NOT NULL DEFAULT (datetime('now')), source TEXT NOT NULL DEFAULT ('website'), status TEXT NOT NULL DEFAULT ('subscribed'))").run();
    await ensureSupportTables(env.DB);
@@ -451,6 +461,7 @@ async function handleRequest({request,env}) {
     ["password_reset_tokens","SELECT COUNT(*) AS n FROM password_resets WHERE user_id=?"],
     ["loyalty_membership","SELECT COUNT(*) AS n FROM loyalty_memberships WHERE customer_user_id=?"],
     ["loyalty_transactions","SELECT COUNT(*) AS n FROM loyalty_transactions WHERE customer_user_id=?"],
+    ["security_events_by_subject","SELECT COUNT(*) AS n FROM security_events WHERE subject_hash IN (?,?)"],
     ["audit_entries_as_actor","SELECT COUNT(*) AS n FROM patient_audit_logs WHERE actor_user_id=?"],
     ["audit_entries_as_target","SELECT COUNT(*) AS n FROM patient_audit_logs WHERE target_user_id=?"]
    ];
@@ -458,7 +469,9 @@ async function handleRequest({request,env}) {
    for(const [key,sql] of queries){
     const row=key.startsWith("support_")
      ?await env.DB.prepare(sql).bind(uid,requestRow.original_phone||"",requestRow.original_phone||"").first()
-     :await env.DB.prepare(sql).bind(uid).first();
+     :key==="security_events_by_subject"
+      ?await env.DB.prepare(sql).bind(await hash("lv-subject:"+String(requestRow.original_email||"").trim().toLowerCase()),await hash("lv-subject:"+String(uid).trim().toLowerCase())).first()
+      :await env.DB.prepare(sql).bind(uid).first();
     counts[key]=Number(row?.n||0);
    }
    const supportOffset=Math.max(0,Math.min(100000,Number(new URL(request.url).searchParams.get("offset")||0)||0));
@@ -697,18 +710,20 @@ async function handleRequest({request,env}) {
    const reason=String(url.searchParams.get("reason")||"").trim();
    const offset=Math.max(0,Math.min(100000,Math.floor(Number(url.searchParams.get("offset")||0)||0))),limit=50;
    if(!targetId||targetId.length>128||reason.length<20||reason.length>500)return json({error:"Provide a patient user ID and a specific access reason of 20–500 characters."},400);
-   await ensureAccountStatus(env.DB);await ensurePatientRecords(env.DB);await ensurePhase7(env.DB);await ensureAppointmentDetails(env.DB);
+   await ensureAccountStatus(env.DB);await ensurePatientRecords(env.DB);await ensurePhase7(env.DB);await ensureAppointmentDetails(env.DB);await ensureAppointmentReminderLog(env.DB);
    const patient=await env.DB.prepare("SELECT id,account_status FROM users WHERE id=? AND role='customer'").bind(targetId).first();
    if(!patient)return json({error:"Patient account not found."},404);
    if(patient.account_status!=="closed")return json({error:"This controlled route is only for retained records of closed accounts."},409);
    await logPatientAudit(env.DB,user.id,"retained_clinical_records_access",patient.id,"reason="+reason+";offset="+offset+";limit="+limit);
-   const [recordCount,appointmentCount,consentCount,rows,appointments,consents]=await Promise.all([
+   const [recordCount,appointmentCount,consentCount,reminderCount,rows,appointments,consents,reminders]=await Promise.all([
     env.DB.prepare("SELECT COUNT(*) AS n FROM patient_records WHERE patient_user_id=?").bind(patient.id).first(),
     env.DB.prepare("SELECT COUNT(*) AS n FROM appointments WHERE user_id=?").bind(patient.id).first(),
     env.DB.prepare("SELECT COUNT(*) AS n FROM patient_consents WHERE patient_user_id=?").bind(patient.id).first(),
+    env.DB.prepare("SELECT COUNT(*) AS n FROM appointment_reminder_log WHERE appointment_id IN (SELECT id FROM appointments WHERE user_id=?)").bind(patient.id).first(),
     env.DB.prepare("SELECT id,record_date,record_type,iv,ciphertext,created_at FROM patient_records WHERE patient_user_id=? ORDER BY record_date DESC,created_at DESC LIMIT ? OFFSET ?").bind(patient.id,limit,offset).all(),
     env.DB.prepare("SELECT id,service,preferred_date,preferred_time,status,created_at FROM appointments WHERE user_id=? ORDER BY created_at DESC LIMIT ? OFFSET ?").bind(patient.id,limit,offset).all(),
-    env.DB.prepare("SELECT consent_type,status,recorded_by,updated_at FROM patient_consents WHERE patient_user_id=? ORDER BY consent_type LIMIT ? OFFSET ?").bind(patient.id,limit,offset).all()
+    env.DB.prepare("SELECT consent_type,status,recorded_by,updated_at FROM patient_consents WHERE patient_user_id=? ORDER BY consent_type LIMIT ? OFFSET ?").bind(patient.id,limit,offset).all(),
+    env.DB.prepare("SELECT id,appointment_id,reminder_type,status,attempts,updated_at,sent_at FROM appointment_reminder_log WHERE appointment_id IN (SELECT id FROM appointments WHERE user_id=?) ORDER BY updated_at DESC LIMIT ? OFFSET ?").bind(patient.id,limit,offset).all()
    ]);
    if(rows.results.length&&!env.PATIENT_RECORDS_KEY)return json({error:"Clinical record encryption key is not configured."},503);
    const records=[];
@@ -717,13 +732,14 @@ async function handleRequest({request,env}) {
     catch(e){console.error("Retained clinical record decrypt failed",row.id);return json({error:"A retained clinical record could not be decrypted. Check PATIENT_RECORDS_KEY."},500)}
    }
    return json({
-    records,appointments:appointments.results||[],consents:consents.results||[],
+    records,appointments:appointments.results||[],consents:consents.results||[],appointment_reminders:reminders.results||[],
     pagination:{
      records:{total:Number(recordCount?.n||0),offset,limit,has_more:offset+records.length<Number(recordCount?.n||0)},
      appointments:{total:Number(appointmentCount?.n||0),offset,limit,has_more:offset+(appointments.results||[]).length<Number(appointmentCount?.n||0)},
-     consents:{total:Number(consentCount?.n||0),offset,limit,has_more:offset+(consents.results||[]).length<Number(consentCount?.n||0)}
+     consents:{total:Number(consentCount?.n||0),offset,limit,has_more:offset+(consents.results||[]).length<Number(consentCount?.n||0)},
+     appointment_reminders:{total:Number(reminderCount?.n||0),offset,limit,has_more:offset+(reminders.results||[]).length<Number(reminderCount?.n||0)}
     },
-    access_notice:"Restricted retained clinical, appointment and consent record access was logged before records were read. Use only for the documented legal, clinical, or regulatory purpose."
+    access_notice:"Restricted retained clinical, appointment, consent and reminder metadata access was logged before records were read. Reminder error text and contact fields are excluded."
    });
   }
     if(path==="/api/admin/retained-financial-records"&&method==="GET"){
@@ -733,14 +749,17 @@ async function handleRequest({request,env}) {
    const offset=Math.max(0,Math.min(100000,Math.floor(Number(url.searchParams.get("offset")||0)||0))),limit=50;
    const paymentOffset=Math.max(0,Math.min(100000,Math.floor(Number(url.searchParams.get("payment_offset")||0)||0))),paymentLimit=100;
    if(!targetId||targetId.length>128||reason.length<20||reason.length>500)return json({error:"Provide a patient user ID and a specific access reason of 20–500 characters."},400);
-   await ensureAccountStatus(env.DB);await ensureBilling(env.DB);await ensurePhase7(env.DB);
+   await ensureAccountStatus(env.DB);await ensureBilling(env.DB);await ensurePhase7(env.DB);await ensureLoyalty(env.DB);
    const patient=await env.DB.prepare("SELECT id,account_status FROM users WHERE id=? AND role='customer'").bind(targetId).first();
    if(!patient)return json({error:"Patient account not found."},404);
    if(patient.account_status!=="closed")return json({error:"This controlled route is only for retained financial records of closed accounts."},409);
    await logPatientAudit(env.DB,user.id,"retained_financial_records_access",patient.id,"reason="+reason+";offset="+offset+";limit="+limit+";payment_offset="+paymentOffset);
-   const [count,invoices]=await Promise.all([
+   const [count,invoices,loyaltyCount,loyaltyRows,membership]=await Promise.all([
     env.DB.prepare("SELECT COUNT(*) AS n FROM billing_invoices WHERE patient_user_id=?").bind(patient.id).first(),
-    env.DB.prepare("SELECT id,items_json,subtotal,discount_amount,tax_amount,total_amount,paid_amount,payment_status,created_at,updated_at FROM billing_invoices WHERE patient_user_id=? ORDER BY created_at DESC LIMIT ? OFFSET ?").bind(patient.id,limit,offset).all()
+    env.DB.prepare("SELECT id,items_json,subtotal,discount_amount,tax_amount,total_amount,paid_amount,payment_status,created_at,updated_at FROM billing_invoices WHERE patient_user_id=? ORDER BY created_at DESC LIMIT ? OFFSET ?").bind(patient.id,limit,offset).all(),
+    env.DB.prepare("SELECT COUNT(*) AS n FROM loyalty_transactions WHERE customer_user_id=?").bind(patient.id).first(),
+    env.DB.prepare("SELECT id,points,transaction_type,reference_type,reference_id,created_at FROM loyalty_transactions WHERE customer_user_id=? ORDER BY created_at DESC LIMIT ? OFFSET ?").bind(patient.id,limit,offset).all(),
+    env.DB.prepare("SELECT status,enrolled_at,updated_at FROM loyalty_memberships WHERE customer_user_id=?").bind(patient.id).first()
    ]);
    const records=[];
    for(const invoice of invoices.results||[]){
@@ -751,7 +770,7 @@ async function handleRequest({request,env}) {
     let items=[];try{const parsed=JSON.parse(invoice.items_json||"[]");if(Array.isArray(parsed))items=parsed.filter(x=>x&&typeof x.name==="string").map(x=>({name:x.name.slice(0,120),quantity:Number.isInteger(x.quantity)?x.quantity:null,unit_price:Number.isInteger(x.unit_price)?x.unit_price:null,line_total:Number.isInteger(x.line_total)?x.line_total:null}));}catch{}
     records.push({...invoice,items,items_json:undefined,payments:payments.results||[],payments_pagination:{total:Number(paymentCount?.n||0),offset:paymentOffset,limit:paymentLimit,has_more:paymentOffset+(payments.results||[]).length<Number(paymentCount?.n||0)}});
    }
-   return json({invoices:records,pagination:{total:Number(count?.n||0),offset,limit,has_more:offset+records.length<Number(count?.n||0)},access_notice:"Restricted retained-financial-record access was logged before records were read. Customer contact details, invoice notes and full payment references are excluded."});
+   return json({invoices:records,loyalty:{membership:membership||null,transactions:loyaltyRows.results||[],pagination:{total:Number(loyaltyCount?.n||0),offset,limit,has_more:offset+(loyaltyRows.results||[]).length<Number(loyaltyCount?.n||0)}},pagination:{total:Number(count?.n||0),offset,limit,has_more:offset+records.length<Number(count?.n||0)},access_notice:"Restricted retained-financial and loyalty-record access was logged before records were read. Customer contact details, descriptions, invoice notes and full payment references are excluded."});
   }
     if(path==="/api/admin/retained-orders"&&method==="GET"){
    if(!user||user.role!=="admin")return json({error:"Administrator access required."},403);
