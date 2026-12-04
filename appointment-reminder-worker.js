@@ -7,6 +7,11 @@ const makeId=()=>Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toSt
 function istDateTime(now){const d=new Date(now.getTime()+330*60000);return d.toISOString().slice(0,16).replace("T"," ")}
 function toWhatsAppPhone(value){const digits=String(value||"").replace(/[^0-9]/g,"");if(digits.length===10)return "91"+digits;if(digits.length===12&&digits.startsWith("91"))return digits;return null}
 async function ensureTables(DB){
+ const userColumns=await DB.prepare("PRAGMA table_info(users)").all();
+ if(!userColumns.results.some(c=>c.name==="account_status")){
+  try{await DB.prepare("ALTER TABLE users ADD COLUMN account_status TEXT NOT NULL DEFAULT 'active'").run();}
+  catch(e){if(!String(e?.message||e).toLowerCase().includes("duplicate column"))throw e;}
+ }
  const appointmentColumns=await DB.prepare("PRAGMA table_info(appointments)").all(),known=new Set(appointmentColumns.results.map(c=>c.name));
  for(const [name,type] of [["preferred_time","TEXT"],["patient_name","TEXT"],["patient_phone","TEXT"],["patient_email","TEXT"],["patient_age","INTEGER"],["patient_gender","TEXT"]])if(!known.has(name))await DB.prepare("ALTER TABLE appointments ADD COLUMN "+name+" "+type).run();
  await DB.prepare("CREATE TABLE IF NOT EXISTS patient_consents (patient_user_id TEXT NOT NULL,consent_type TEXT NOT NULL,status TEXT NOT NULL CHECK(status IN ('granted','declined','revoked')),notes TEXT,recorded_by TEXT NOT NULL,updated_at TEXT NOT NULL DEFAULT (datetime('now')),PRIMARY KEY(patient_user_id,consent_type))").run();
@@ -35,7 +40,7 @@ async function runReminders(env){
  if(!env.DB)throw new Error("D1 binding DB is not configured");
  await ensureTables(env.DB);
  const now=new Date(),localNow=istDateTime(now),localToday=localNow.slice(0,10),endDate=new Date(now.getTime()+48*3600000+330*60000).toISOString().slice(0,10);
- const rows=await env.DB.prepare("SELECT a.id,a.user_id,a.service,a.preferred_date,a.preferred_time,a.patient_name,a.patient_phone,a.patient_email,u.name AS account_name,u.phone AS account_phone FROM appointments a JOIN users u ON u.id=a.user_id JOIN patient_consents c ON c.patient_user_id=a.user_id AND c.consent_type='whatsapp_notifications' AND c.status='granted' WHERE a.status='confirmed' AND a.preferred_date BETWEEN ? AND ? AND a.preferred_time IS NOT NULL ORDER BY a.preferred_date,a.preferred_time").bind(localToday,endDate).all();
+ const rows=await env.DB.prepare("SELECT a.id,a.user_id,a.service,a.preferred_date,a.preferred_time,a.patient_name,a.patient_phone,a.patient_email,u.name AS account_name,u.phone AS account_phone FROM appointments a JOIN users u ON u.id=a.user_id JOIN patient_consents c ON c.patient_user_id=a.user_id AND c.consent_type='whatsapp_notifications' AND c.status='granted' WHERE COALESCE(u.account_status,'active')='active' AND a.status='confirmed' AND a.preferred_date BETWEEN ? AND ? AND a.preferred_time IS NOT NULL ORDER BY a.preferred_date,a.preferred_time").bind(localToday,endDate).all();
  let considered=0,sent=0,failed=0,skipped=0;
  for(const ap of rows.results){
   const appointmentAt=Date.parse(ap.preferred_date+"T"+ap.preferred_time+":00+05:30");
@@ -45,6 +50,11 @@ async function runReminders(env){
   if(!type)continue;
   considered++;
   const claimed=await claimReminder(env.DB,ap.id,type);if(!claimed){skipped++;continue}
+  const stillActive=await env.DB.prepare("SELECT 1 AS active FROM users WHERE id=? AND COALESCE(account_status,'active')='active'").bind(ap.user_id).first();
+  if(!stillActive){
+   await env.DB.prepare("UPDATE appointment_reminder_log SET status='cancelled',last_error='Closed account; reminder not sent',updated_at=datetime('now') WHERE appointment_id=? AND reminder_type=?").bind(ap.id,type).run();
+   skipped++;continue;
+  }
   try{
    const result=await sendReminder(env,ap,type);
    await env.DB.prepare("UPDATE appointment_reminder_log SET status='sent',provider_message_id=?,last_error=NULL,updated_at=datetime('now'),sent_at=datetime('now') WHERE appointment_id=? AND reminder_type=?").bind(result.messageId,ap.id,type).run();
