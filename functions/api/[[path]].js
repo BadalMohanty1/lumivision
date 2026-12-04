@@ -385,6 +385,8 @@ async function handleRequest({request,env}) {
    const slots=clinicSlots().map(time=>{const status=booked.get(time)|| (blocked.has(time)?"blocked":"available");return {time,status,available:status==="available",reason:blocked.get(time)||null}});
    return json({date,timezone:"Asia/Kolkata",slots});
   }
+  // Ensure the status column exists before auth() queries it on legacy D1 databases.
+  await ensureAccountStatus(env.DB);
   const user=await requireAuth(request,env);
 
   // Account deletion requests are reviewed by an administrator; no patient data is deleted automatically.
