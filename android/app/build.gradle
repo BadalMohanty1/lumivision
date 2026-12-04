@@ -1,5 +1,7 @@
 plugins { id 'com.android.application' }
 
+def releaseKeystorePath = System.getenv("ANDROID_KEYSTORE_PATH")
+
 android {
     namespace 'in.lumivision.app'
     // Google Play new-app target requirement from 31 August 2026.
@@ -13,9 +15,23 @@ android {
         versionName '1.0.0'
     }
 
+    signingConfigs {
+        release {
+            if (releaseKeystorePath != null && !releaseKeystorePath.isEmpty()) {
+                storeFile file(releaseKeystorePath)
+                storePassword System.getenv("ANDROID_KEYSTORE_PASSWORD")
+                keyAlias System.getenv("ANDROID_KEY_ALIAS")
+                keyPassword System.getenv("ANDROID_KEY_PASSWORD")
+            }
+        }
+    }
+
     buildTypes {
         release {
             minifyEnabled false
+            if (releaseKeystorePath != null && !releaseKeystorePath.isEmpty()) {
+                signingConfig signingConfigs.release
+            }
         }
     }
 
