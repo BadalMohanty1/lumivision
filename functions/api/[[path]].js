@@ -76,7 +76,7 @@ async function finalizePatientAccountDeletion(DB,requestId,userId,adminId,note){
  if(!patient||patient.role!=="customer")throw new Error("Patient account is unavailable or is not a customer account.");
  await ensureAccountStatus(DB);await ensureAppointmentDetails(DB);await ensurePatientRecords(DB);await ensurePhase7(DB);await ensurePhase8(DB);await ensureBilling(DB);await ensureLoyalty(DB);
  await DB.prepare("CREATE TABLE IF NOT EXISTS password_resets (id TEXT PRIMARY KEY,user_id TEXT NOT NULL,token_hash TEXT NOT NULL UNIQUE,expires_at TEXT NOT NULL,used_at TEXT,created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)").run();
- await env.DB.prepare("CREATE TABLE IF NOT EXISTS newsletter_subscribers (email TEXT PRIMARY KEY COLLATE NOCASE, consent_at TEXT NOT NULL DEFAULT (datetime('now')), source TEXT NOT NULL DEFAULT ('website'), status TEXT NOT NULL DEFAULT ('subscribed'))").run();
+ await DB.prepare("CREATE TABLE IF NOT EXISTS newsletter_subscribers (email TEXT PRIMARY KEY COLLATE NOCASE, consent_at TEXT NOT NULL DEFAULT (datetime('now')), source TEXT NOT NULL DEFAULT ('website'), status TEXT NOT NULL DEFAULT ('subscribed'))").run();
  const replacementEmail="closed+"+userId.replace(/[^a-zA-Z0-9_-]/g,"").slice(0,80)+"@deleted.invalid";
  const randomSalt=id(),randomPassword=id()+id(),replacementHash=await passwordHash(randomPassword,randomSalt);
  const statements=[
