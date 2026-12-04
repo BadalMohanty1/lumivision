@@ -36,29 +36,26 @@ Authentication is implemented in Cloudflare Pages Functions. Passwords are PBKDF
 
 ## Phase 13 — encrypted D1 backup and recovery
 
-The separate scheduled Cloudflare Worker at `backup-worker.js` uses Cloudflare's D1 SQL export API, encrypts the SQL export with AES-256-GCM, uploads it to a private R2 bucket, verifies the stored object metadata and size, and removes backup objects older than 30 days. The administrator panel lists backup metadata only. It never exposes backup contents or provides a one-click restore.
+LUMIVISION uses a scheduled GitHub Actions workflow to export the production D1 database through Cloudflare's D1 SQL export API, stream-encrypt the SQL with AES-256-GCM, and upload the encrypted object to a private Cloudflare R2 bucket. This runs on a GitHub-hosted runner rather than a Cloudflare Free Worker, avoiding the Free Worker Cron CPU limit. The administrator panel lists backup metadata only; it never exposes backup contents or provides a one-click restore.
 
 ### One-time setup
 
 1. In Cloudflare R2, create a **private** bucket named `lumivision-backups`. Do not enable public access or publish an R2.dev URL.
-2. In Cloudflare, create a dedicated API token for this backup Worker. Give it **D1 Edit** permission only, restricted to the account/database where possible. D1 export requires D1 Edit because the export operation temporarily makes the database unavailable. Do not use a Global API Key or a broad account administrator token.
-3. In **Workers & Pages**, create a separate Worker named `lumivision-backup-worker` and deploy the repository file `backup-worker.js` as its entry point.
-4. In that Worker's **Settings → Bindings**, add an R2 bucket binding:
+2. Create a dedicated Cloudflare API token with **D1 Edit** permission, restricted to the relevant account/database where Cloudflare allows. The export API requires D1 Edit and temporarily makes the database unavailable while an export is running. Do not use a Global API Key or broad administrator token.
+3. In Cloudflare R2 → **Manage R2 API tokens**, create an S3 API token with **Object Read & Write** access scoped only to `lumivision-backups`. Save its Access Key ID and Secret Access Key securely; the secret is shown only once.
+4. In GitHub, open `BadalMohanty1/lumivision` → **Settings → Secrets and variables → Actions → New repository secret**. Add these six secrets (never put the values in source files or chat):
+   - `CF_ACCOUNT_ID` — Cloudflare account ID.
+   - `D1_DATABASE_ID` — UUID of the existing production `lumivision-db` database, not its display name.
+   - `CLOUDFLARE_API_TOKEN` — dedicated D1 Edit token.
+   - `BACKUP_ENCRYPTION_KEY` — a separate, randomly generated secret of at least 32 characters. Store it in a password manager. Losing it makes backups unrecoverable.
+   - `R2_ACCESS_KEY_ID` — the R2 S3 Access Key ID.
+   - `R2_SECRET_ACCESS_KEY` — the R2 S3 Secret Access Key.
+5. The `LUMIVISION encrypted D1 backups` GitHub Actions workflow is scheduled daily at 20:00 UTC (01:30 IST the following day). It can also be started manually from **GitHub → Actions**, but only run it during off-hours because a D1 export temporarily makes the database unavailable.
+6. In Cloudflare, open **Workers & Pages → lumivision → Settings → Bindings → Add → R2 bucket**. Set:
    - Variable name: `BACKUPS`
    - R2 bucket: `lumivision-backups`
-5. In the Worker's **Settings → Variables and Secrets**, add these variables:
-   - `CF_ACCOUNT_ID` — your Cloudflare account ID.
-   - `D1_DATABASE_ID` — the UUID of the existing production `lumivision-db` database (not its display name).
-6. Add these as **Worker secrets**, never as ordinary variables:
-   - `CLOUDFLARE_API_TOKEN` — the dedicated D1 Edit API token.
-   - `BACKUP_ENCRYPTION_KEY` — a separate, randomly generated secret of at least 32 characters. Store it in a password manager. Do not commit it, send it in chat, or reuse a website password. Losing this key makes the backups unrecoverable.
-7. Add a Cron Trigger: `0 20 * * *` (daily at 20:00 UTC / 01:30 IST the following day). This is intentionally outside the clinic's normal operating hours.
-8. Open the Worker's `/health` URL. It should show `r2_configured: true`, `d1_export_configured: true`, and `encryption_configured: true`.
-9. In the existing Pages project `lumivision`, add a separate R2 bucket binding:
-   - Variable name: `BACKUPS`
-   - R2 bucket: `lumivision-backups`
-   Add it to the **production** environment and redeploy the Pages project. This binding is used only by the administrator backup-history API; it does not need the encryption secret or API token.
-10. Sign in as the site administrator and open **Phase 13 · Backup & Recovery**. Select **REFRESH BACKUP HISTORY** after the first scheduled backup completes.
+   Add it to the **production** environment and redeploy the Pages project. This separate Pages binding is read-only for the administrator inventory endpoint; it does not need the encryption key or API tokens.
+7. After the first successful GitHub Actions run, sign in as the administrator, open **Phase 13 · Backup & Recovery**, and select **REFRESH BACKUP HISTORY**.
 
 ### Restore procedure (manual, controlled)
 
@@ -77,14 +74,15 @@ The separate scheduled Cloudflare Worker at `backup-worker.js` uses Cloudflare's
 5. Only perform a production restore after a separate reviewed recovery plan and a verified backup. A restore can overwrite current database state; it is intentionally not exposed as a website button.
 6. Securely remove local decrypted SQL after the recovery exercise. Preserve the encryption secret separately.
 
-### Operational safeguards and limitations
+### Operational safeguards
 
-- Cloudflare's D1 export API temporarily makes the selected D1 database unavailable while the export runs. Keep the daily schedule outside clinic hours and monitor the Worker's Cron Events and logs. Do not trigger exports during active appointment or billing work.
-- This Worker supports SQL exports up to 32 MiB to stay within a conservative memory budget. If the export reaches that size, it fails closed and does not upload a partial backup; the Worker must be redesigned for a streaming/chunked format before the database grows further.
-- A listed encrypted object proves that an export was uploaded and its R2 size/metadata were checked; it does not prove that a restore succeeds. Perform a test restore periodically.
-- The Worker does not change or delete live D1 records. Its 30-day cleanup deletes only old objects under the `lumivision/` prefix in the private backup bucket.
-- The Pages project needs its own `BACKUPS` R2 binding to display the inventory. The separate backup Worker has its own binding and secrets; they are not automatically shared.
-- Backups contain sensitive account and patient data. Keep the bucket private, restrict Cloudflare account access, protect both secrets, and never share decrypted dumps.
+- The workflow exports the full D1 database in D1-compatible SQL format. Cloudflare warns that the database is unavailable to serve queries while the export is running, so keep the scheduled run outside clinic hours and monitor the Action run.
+- SQL is streamed directly through AES-256-GCM encryption; plaintext SQL is not written to the GitHub runner's disk. The temporary encrypted file is removed after upload.
+- The upload is checked using R2 object size and SHA-256 metadata before old objects are pruned. Retention is 30 days and cleanup is limited to the `lumivision/` prefix in the private bucket.
+- A successful workflow and an inventory row confirm upload, not successful recovery. Perform a test restore periodically.
+- The website Pages project needs its own `BACKUPS` R2 binding to display the inventory. The GitHub workflow's R2 S3 credentials are separate and must be stored only as GitHub Actions secrets.
+- Backups contain sensitive account and patient data. Keep the bucket private, restrict token access to the relevant resources, protect the encryption key, and never share decrypted dumps.
+- A separate Cloudflare backup Worker is not required for this free-tier setup. If an older `lumivision-backup-worker` was already created, disable its Cron Trigger after the GitHub Actions backup has completed successfully to avoid overlapping exports.
 
 ## Phase 20 — customer loyalty and membership
 
