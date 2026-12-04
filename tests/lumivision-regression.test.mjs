@@ -393,3 +393,22 @@ test("retained audit logs require reasoned access to a closed account and pagina
   assert.match(block, /LIMIT \? OFFSET \?/);
   assert.doesNotMatch(block, /patient_email|patient_phone/);
 });
+
+test("routine audit logs exclude closed accounts as both actor and target", async () => {
+  const api = await readFile(new URL("../functions/api/[[path]].js", import.meta.url), "utf8");
+  const start = api.indexOf('path==="/api/admin/audit-logs"');
+  const end = api.indexOf('path==="/api/admin/retained-audit-logs"', start);
+  const block = api.slice(start, end);
+  assert.match(block, /COALESCE\(p\.account_status,'active'\)='active'/);
+  assert.match(block, /COALESCE\(a\.account_status,'active'\)='active'/);
+});
+
+test("backup retention warning states the 30-day target is conditional", async () => {
+  const api = await readFile(new URL("../functions/api/[[path]].js", import.meta.url), "utf8");
+  const policy = await readFile(new URL("../privacy-policy.html", import.meta.url), "utf8");
+  const deletion = await readFile(new URL("../delete-account.html", import.meta.url), "utf8");
+  assert.match(api, /30-day retention target, not a guaranteed deadline/);
+  assert.match(api, /cleanup occurs only after a successful scheduled backup run/);
+  assert.match(policy, /if scheduled runs fail or are not occurring, actual retention may be longer/);
+  assert.match(deletion, /if the schedule is missing or a run fails, retention may be longer/);
+});
