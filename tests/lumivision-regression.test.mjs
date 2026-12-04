@@ -195,3 +195,13 @@ test("retained support conversations have a separate audited closed-account rout
   assert.match(block, /retained_support_chats_access/);
   assert.match(block, /support_messages WHERE chat_id=\?/);
 });
+
+test("loyalty adjustments are blocked for closed customer accounts", async () => {
+  const api = await readFile(new URL("../functions/api/[[path]].js", import.meta.url), "utf8");
+  const start = api.indexOf('path==="/api/admin/loyalty/adjust"');
+  const end = api.indexOf('path==="/api/admin/security-events"', start);
+  const block = api.slice(start, end);
+  assert.match(block, /ensureAccountStatus\(env\.DB\)/);
+  assert.match(block, /SELECT id,account_status FROM users WHERE email=\?/);
+  assert.match(block, /patient\.account_status==="closed"/);
+});
