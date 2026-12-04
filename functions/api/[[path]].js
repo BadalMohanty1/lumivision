@@ -712,20 +712,22 @@ async function handleRequest({request,env}) {
    const reason=String(url.searchParams.get("reason")||"").trim();
    const offset=Math.max(0,Math.min(100000,Math.floor(Number(url.searchParams.get("offset")||0)||0))),limit=50;
    if(!targetId||targetId.length>128||reason.length<20||reason.length>500)return json({error:"Provide a patient user ID and a specific access reason of 20–500 characters."},400);
-   await ensureAccountStatus(env.DB);await ensurePatientRecords(env.DB);await ensurePhase7(env.DB);await ensureAppointmentDetails(env.DB);await ensureAppointmentReminderLog(env.DB);
+   await ensureAccountStatus(env.DB);await ensurePatientRecords(env.DB);await ensurePhase7(env.DB);await ensurePhase8(env.DB);await ensureAppointmentDetails(env.DB);await ensureAppointmentReminderLog(env.DB);
    const patient=await env.DB.prepare("SELECT id,account_status FROM users WHERE id=? AND role='customer'").bind(targetId).first();
    if(!patient)return json({error:"Patient account not found."},404);
    if(patient.account_status!=="closed")return json({error:"This controlled route is only for retained records of closed accounts."},409);
    await logPatientAudit(env.DB,user.id,"retained_clinical_records_access",patient.id,"reason="+reason+";offset="+offset+";limit="+limit);
-   const [recordCount,appointmentCount,consentCount,reminderCount,rows,appointments,consents,reminders]=await Promise.all([
+   const [recordCount,appointmentCount,consentCount,reminderCount,notificationCount,rows,appointments,consents,reminders,notifications]=await Promise.all([
     env.DB.prepare("SELECT COUNT(*) AS n FROM patient_records WHERE patient_user_id=?").bind(patient.id).first(),
     env.DB.prepare("SELECT COUNT(*) AS n FROM appointments WHERE user_id=?").bind(patient.id).first(),
     env.DB.prepare("SELECT COUNT(*) AS n FROM patient_consents WHERE patient_user_id=?").bind(patient.id).first(),
     env.DB.prepare("SELECT COUNT(*) AS n FROM appointment_reminder_log WHERE appointment_id IN (SELECT id FROM appointments WHERE user_id=?)").bind(patient.id).first(),
+    env.DB.prepare("SELECT COUNT(*) AS n FROM patient_notifications WHERE patient_user_id=?").bind(patient.id).first(),
     env.DB.prepare("SELECT id,record_date,record_type,iv,ciphertext,created_at FROM patient_records WHERE patient_user_id=? ORDER BY record_date DESC,created_at DESC LIMIT ? OFFSET ?").bind(patient.id,limit,offset).all(),
     env.DB.prepare("SELECT id,service,preferred_date,preferred_time,status,created_at FROM appointments WHERE user_id=? ORDER BY created_at DESC LIMIT ? OFFSET ?").bind(patient.id,limit,offset).all(),
     env.DB.prepare("SELECT consent_type,status,recorded_by,updated_at FROM patient_consents WHERE patient_user_id=? ORDER BY consent_type LIMIT ? OFFSET ?").bind(patient.id,limit,offset).all(),
-    env.DB.prepare("SELECT id,appointment_id,reminder_type,status,attempts,updated_at,sent_at FROM appointment_reminder_log WHERE appointment_id IN (SELECT id FROM appointments WHERE user_id=?) ORDER BY updated_at DESC LIMIT ? OFFSET ?").bind(patient.id,limit,offset).all()
+    env.DB.prepare("SELECT id,appointment_id,reminder_type,status,attempts,updated_at,sent_at FROM appointment_reminder_log WHERE appointment_id IN (SELECT id FROM appointments WHERE user_id=?) ORDER BY updated_at DESC LIMIT ? OFFSET ?").bind(patient.id,limit,offset).all(),
+    env.DB.prepare("SELECT id,notification_type,related_id,status,sent_by,created_at FROM patient_notifications WHERE patient_user_id=? ORDER BY created_at DESC LIMIT ? OFFSET ?").bind(patient.id,limit,offset).all()
    ]);
    if(rows.results.length&&!env.PATIENT_RECORDS_KEY)return json({error:"Clinical record encryption key is not configured."},503);
    const records=[];
@@ -734,14 +736,15 @@ async function handleRequest({request,env}) {
     catch(e){console.error("Retained clinical record decrypt failed",row.id);return json({error:"A retained clinical record could not be decrypted. Check PATIENT_RECORDS_KEY."},500)}
    }
    return json({
-    records,appointments:appointments.results||[],consents:consents.results||[],appointment_reminders:reminders.results||[],
+    records,appointments:appointments.results||[],consents:consents.results||[],appointment_reminders:reminders.results||[],notifications:notifications.results||[],
     pagination:{
      records:{total:Number(recordCount?.n||0),offset,limit,has_more:offset+records.length<Number(recordCount?.n||0)},
      appointments:{total:Number(appointmentCount?.n||0),offset,limit,has_more:offset+(appointments.results||[]).length<Number(appointmentCount?.n||0)},
      consents:{total:Number(consentCount?.n||0),offset,limit,has_more:offset+(consents.results||[]).length<Number(consentCount?.n||0)},
-     appointment_reminders:{total:Number(reminderCount?.n||0),offset,limit,has_more:offset+(reminders.results||[]).length<Number(reminderCount?.n||0)}
+     appointment_reminders:{total:Number(reminderCount?.n||0),offset,limit,has_more:offset+(reminders.results||[]).length<Number(reminderCount?.n||0)},
+     notifications:{total:Number(notificationCount?.n||0),offset,limit,has_more:offset+(notifications.results||[]).length<Number(notificationCount?.n||0)}
     },
-    access_notice:"Restricted retained clinical, appointment, consent and reminder metadata access was logged before records were read. Reminder error text and contact fields are excluded."
+    access_notice:"Restricted retained clinical, appointment, consent and communication metadata access was logged before records were read. Contact fields, error text and provider message IDs are excluded."
    });
   }
     if(path==="/api/admin/retained-financial-records"&&method==="GET"){
