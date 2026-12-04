@@ -289,3 +289,37 @@ test("deletion requests preserve the request-time phone snapshot for legacy supp
   assert.ok(api.includes("SET status='fulfilled',fulfillment_token=?,original_phone=NULL"));
   assert.match(api, /SELECT r\.id,r\.user_id,r\.status,r\.original_phone FROM account_deletion_requests r WHERE r\.id=\?/);
 });
+
+test("deletion removes wishlists and direct security-event subject hashes", async () => {
+  const api = await readFile(new URL("../functions/api/[[path]].js", import.meta.url), "utf8");
+  const start = api.indexOf("async function finalizePatientAccountDeletion");
+  const end = api.indexOf("async function ensureLoyalty", start);
+  const finalizer = api.slice(start, end);
+  assert.match(finalizer, /DELETE FROM wishlist WHERE user_id=\?/);
+  assert.match(finalizer, /DELETE FROM security_events WHERE subject_hash IN \(\?,\?\)/);
+  assert.match(finalizer, /lv-subject:/);
+  assert.match(finalizer, /UPDATE appointment_reminder_log SET last_error=NULL/);
+  assert.match(api, /security_events_by_subject/);
+});
+
+test("retained clinical access includes minimised appointment reminder metadata", async () => {
+  const api = await readFile(new URL("../functions/api/[[path]].js", import.meta.url), "utf8");
+  const start = api.indexOf('path==="/api/admin/retained-clinical-records"');
+  const end = api.indexOf('path==="/api/admin/retained-financial-records"', start);
+  const block = api.slice(start, end);
+  assert.match(block, /ensureAppointmentReminderLog\(env\.DB\)/);
+  assert.match(block, /FROM appointment_reminder_log WHERE appointment_id IN/);
+  assert.match(block, /appointment_reminders:reminders\.results/);
+  assert.doesNotMatch(block, /SELECT[^"]*last_error/);
+});
+
+test("retained financial access includes the closed account loyalty ledger", async () => {
+  const api = await readFile(new URL("../functions/api/[[path]].js", import.meta.url), "utf8");
+  const start = api.indexOf('path==="/api/admin/retained-financial-records"');
+  const end = api.indexOf('path==="/api/admin/retained-orders"', start);
+  const block = api.slice(start, end);
+  assert.match(block, /ensureLoyalty\(env\.DB\)/);
+  assert.match(block, /FROM loyalty_transactions WHERE customer_user_id=\?/);
+  assert.match(block, /loyalty:\{membership:membership\|\|null,transactions:loyaltyRows\.results/);
+  assert.doesNotMatch(block, /SELECT[^"]*description|SELECT[^"]*created_by/);
+});
