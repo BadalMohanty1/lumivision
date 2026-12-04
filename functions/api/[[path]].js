@@ -345,6 +345,12 @@ async function handleRequest({request,env}) {
    await env.DB.prepare("UPDATE support_chats SET updated_at=datetime('now') WHERE id=?").bind(chatId).run();
    return json({ok:true});
   }
+  if(path==="/api/admin/support/messages"&&method==="GET"){
+   if(!user||user.role!=="admin"||user.email!==(env.ADMIN_EMAIL||"").trim().toLowerCase())return json({error:"Main administrator access required."},403);
+   const chatId=url.searchParams.get("chat_id")||"";
+   const rows=await env.DB.prepare("SELECT sender_type,message,created_at FROM support_messages WHERE chat_id=? ORDER BY created_at,id LIMIT 200").bind(chatId).all();
+   return json({messages:rows.results});
+  }
   if(path==="/api/admin/support/chats"&&(method==="GET"||method==="POST")){
    if(!user||user.role!=="admin"||user.email!==(env.ADMIN_EMAIL||"").trim().toLowerCase())return json({error:"Main administrator access required."},403);
    await env.DB.prepare("CREATE TABLE IF NOT EXISTS support_chats (id TEXT PRIMARY KEY, access_hash TEXT NOT NULL, customer_name TEXT NOT NULL, customer_phone TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'open', created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT NOT NULL DEFAULT (datetime('now')))").run();
