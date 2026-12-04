@@ -767,19 +767,27 @@ async function handleRequest({request,env}) {
    if(!user||user.role!=="admin")return json({error:"Administrator access required."},403);
    const targetId=String(url.searchParams.get("user_id")||"").trim();
    const reason=String(url.searchParams.get("reason")||"").trim();
+   const offset=Math.max(0,Math.min(100000,Math.floor(Number(url.searchParams.get("offset")||0)||0))),limit=50;
+   const messageOffset=Math.max(0,Math.min(100000,Math.floor(Number(url.searchParams.get("message_offset")||0)||0))),messageLimit=100;
    if(!targetId||targetId.length>128||reason.length<20||reason.length>500)return json({error:"Provide a patient user ID and a specific access reason of 20–500 characters."},400);
    await ensureAccountStatus(env.DB);await ensureSupportTables(env.DB);await ensurePhase7(env.DB);
    const patient=await env.DB.prepare("SELECT id,account_status FROM users WHERE id=? AND role='customer'").bind(targetId).first();
    if(!patient)return json({error:"Patient account not found."},404);
    if(patient.account_status!=="closed")return json({error:"This controlled route is only for retained support conversations of closed accounts."},409);
-   const rows=await env.DB.prepare("SELECT id,status,created_at,updated_at FROM support_chats WHERE customer_user_id=? ORDER BY created_at DESC LIMIT 100").bind(patient.id).all();
+   await logPatientAudit(env.DB,user.id,"retained_support_chats_access",patient.id,"reason="+reason+";offset="+offset+";limit="+limit+";message_offset="+messageOffset);
+   const [count,rows]=await Promise.all([
+    env.DB.prepare("SELECT COUNT(*) AS n FROM support_chats WHERE customer_user_id=?").bind(patient.id).first(),
+    env.DB.prepare("SELECT id,status,created_at,updated_at FROM support_chats WHERE customer_user_id=? ORDER BY created_at DESC LIMIT ? OFFSET ?").bind(patient.id,limit,offset).all()
+   ]);
    const chats=[];
    for(const row of rows.results||[]){
-    const messages=await env.DB.prepare("SELECT id,sender_type,message,created_at FROM support_messages WHERE chat_id=? ORDER BY created_at,id LIMIT 200").bind(row.id).all();
-    chats.push({...row,messages:messages.results||[]});
+    const [messageCount,messages]=await Promise.all([
+     env.DB.prepare("SELECT COUNT(*) AS n FROM support_messages WHERE chat_id=?").bind(row.id).first(),
+     env.DB.prepare("SELECT id,sender_type,message,created_at FROM support_messages WHERE chat_id=? ORDER BY created_at,id LIMIT ? OFFSET ?").bind(row.id,messageLimit,messageOffset).all()
+    ]);
+    chats.push({...row,messages:messages.results||[],messages_pagination:{total:Number(messageCount?.n||0),offset:messageOffset,limit:messageLimit,has_more:messageOffset+(messages.results||[]).length<Number(messageCount?.n||0)}});
    }
-   await logPatientAudit(env.DB,user.id,"retained_support_chats_access",patient.id,"reason="+reason+";chat_count="+chats.length);
-   return json({chats,access_notice:"Restricted retained-support conversation access was logged. Use only for the documented legal or regulatory purpose."});
+   return json({chats,pagination:{total:Number(count?.n||0),offset,limit,has_more:offset+chats.length<Number(count?.n||0)},access_notice:"Restricted retained-support conversation access was logged before messages were read. Messages may contain personal information; use only for the documented legal or regulatory purpose."});
   }
   if(path==="/api/admin/patient-timeline"&&method==="GET"){
    if(!user||user.role!=="admin")return json({error:"Administrator access required."},403);
