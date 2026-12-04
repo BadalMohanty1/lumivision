@@ -17,6 +17,8 @@ jobs:
         run: node --input-type=module --check < appointment-reminder-worker.js
       - name: Check encrypted backup script syntax
         run: node --check scripts/backup-d1.mjs
+      - name: Check isolated restore-test script syntax
+        run: node --check scripts/restore-d1-test.mjs
       - name: Run Lumivision regression tests
         run: node --test tests/*.test.mjs
       - name: Check inline website scripts
