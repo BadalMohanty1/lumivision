@@ -180,6 +180,18 @@ async function handleRequest({request,env}) {
   }catch(e){console.error("Visitor counter failed",e);return json({error:"Visitor count is temporarily unavailable."},503)}
  }
 
+ if(path==="/api/newsletter/subscribe"&&method==="POST"){
+  try{
+   const x=await body(request);if(!x||!validEmail(x.email))return json({error:"Enter a valid email address."},400);
+   if(x.consent!==true)return json({error:"Please confirm your consent to receive email updates."},400);
+   await ensureSecurity(env.DB);
+   if(await securityRateLimited(env.DB,request,"newsletter_subscribe",x.email,5,2,60))return json({error:"Too many attempts. Please try again later."},429);
+   await env.DB.prepare("CREATE TABLE IF NOT EXISTS newsletter_subscribers (email TEXT PRIMARY KEY COLLATE NOCASE, consent_at TEXT NOT NULL DEFAULT (datetime('now')), source TEXT NOT NULL DEFAULT ('website'), status TEXT NOT NULL DEFAULT ('subscribed'))").run();
+   await env.DB.prepare("INSERT OR IGNORE INTO newsletter_subscribers(email) VALUES(?)").bind(x.email.trim().toLowerCase()).run();
+   await securityEvent(env.DB,request,"newsletter_subscribe",x.email);
+   return json({ok:true,message:"Thank you for subscribing to LUMIVISION updates."});
+  }catch(e){console.error("Newsletter subscription failed",e);return json({error:"Subscription is temporarily unavailable. Please try again later."},503)}
+ }
  if(!path.startsWith("/api/"))return new Response("Not found",{status:404});
  if(method!=="GET"&&path!=="/api/payments/webhook"&&!sameOrigin(request))return json({error:"Invalid request origin."},403);
   if(path==="/api/payments/webhook"&&method==="POST"){
