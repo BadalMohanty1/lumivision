@@ -886,7 +886,8 @@ async function handleRequest({request,env}) {
   if(path==="/api/appointments"&&method==="GET"){
    if(!user)return json({error:"Please sign in to view appointments."},401);
    await ensureAppointmentDetails(env.DB);
-   const rows=user.role==="admin"?await env.DB.prepare("SELECT a.*,COALESCE(a.patient_name,u.name) AS name,COALESCE(a.patient_email,u.email) AS email,COALESCE(a.patient_phone,u.phone) AS phone FROM appointments a JOIN users u ON u.id=a.user_id ORDER BY a.created_at DESC LIMIT 200").all():await env.DB.prepare("SELECT * FROM appointments WHERE user_id=? ORDER BY created_at DESC").bind(user.id).all();return json({appointments:rows.results});
+   if(user.role==="admin")await ensureAccountStatus(env.DB);
+   const rows=user.role==="admin"?await env.DB.prepare("SELECT a.*,COALESCE(a.patient_name,u.name) AS name,COALESCE(a.patient_email,u.email) AS email,COALESCE(a.patient_phone,u.phone) AS phone FROM appointments a JOIN users u ON u.id=a.user_id WHERE COALESCE(u.account_status,'active')='active' ORDER BY a.created_at DESC LIMIT 200").all():await env.DB.prepare("SELECT * FROM appointments WHERE user_id=? ORDER BY created_at DESC").bind(user.id).all();return json({appointments:rows.results});
   }
   if(path==="/api/appointments"&&method==="POST"){
    if(!user)return json({error:"Please sign in or create an account before requesting an appointment."},401);
