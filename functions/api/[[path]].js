@@ -800,6 +800,17 @@ async function handleRequest({request,env}) {
    if(x.status==="cancelled")email=await sendAppointmentEmail(env,updated,"cancelled");
    return json({ok:true,email_notification:email.status,email_detail:email.reason||null,whatsapp_notification:whatsapp.status,whatsapp_detail:whatsapp.reason||whatsapp.error||null});
   }
+  if(path==="/api/admin/appointment-email"&&method==="POST"){
+   if(!user||user.role!=="admin")return json({error:"Administrator access required."},403);
+   const x=await body(request);if(!x?.id)return json({error:"Appointment ID is required."},400);
+   const ap=await env.DB.prepare("SELECT a.*,u.email,u.phone FROM appointments a JOIN users u ON u.id=a.user_id WHERE a.id=?").bind(x.id).first();
+   if(!ap)return json({error:"Appointment not found."},404);
+   if(ap.status!=="confirmed")return json({error:"Only confirmed appointments can receive a confirmation email."},409);
+   const email=await sendAppointmentEmail(env,ap,"confirmation");
+   const recipient=ap.patient_email||ap.email||"";
+   const masked=recipient.includes("@")?recipient.replace(/^(.{1,2}).*(@.*)$/,"$1•••$2"):"";
+   return json({ok:email.status==="sent",email_notification:email.status,email_detail:email.reason||null,email_recipient:masked});
+  }
   if(path==="/api/admin/appointment-reschedule"&&method==="PATCH"){
    if(!user||user.role!=="admin")return json({error:"Administrator access required."},403);
    await ensureAppointmentDetails(env.DB);await ensureAppointmentSlotGuard(env.DB);
