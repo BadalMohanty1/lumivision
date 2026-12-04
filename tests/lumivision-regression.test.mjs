@@ -89,3 +89,38 @@ test("database schema keeps accounts and appointments linked", async () => {
   assert.match(schema, /CREATE TABLE IF NOT EXISTS appointments/);
   assert.match(schema, /user_id TEXT NOT NULL REFERENCES users\(id\) ON DELETE CASCADE/);
 });
+
+test("account deletion support reviews are patient-scoped and audited in one D1 batch", async () => {
+  const api = await readFile(new URL("../functions/api/[[path]].js", import.meta.url), "utf8");
+  assert.match(api, /support-review/);
+  assert.match(api, /customer_user_id IS NULL AND \?<>'' AND customer_phone=\?/);
+  assert.match(api, /env\.DB\.batch\(\[/);
+  assert.match(api, /account_deletion_support_chat_review/);
+  assert.match(api, /support_chats_has_more/);
+});
+
+test("retained clinical, financial and order records require audited closed-account access", async () => {
+  const api = await readFile(new URL("../functions/api/[[path]].js", import.meta.url), "utf8");
+  for (const route of [
+    "/api/admin/retained-clinical-records",
+    "/api/admin/retained-financial-records",
+    "/api/admin/retained-orders"
+  ]) {
+    const start = api.indexOf('path==="' + route + '"');
+    assert.notEqual(start, -1, "missing route " + route);
+    const block = api.slice(start, start + 2600);
+    assert.match(block, /user\.role!=="admin"/);
+    assert.match(block, /reason\.length<20/);
+    assert.match(block, /account_status!=="closed"/);
+  }
+  assert.match(api, /retained_clinical_records_access/);
+  assert.match(api, /retained_financial_records_access/);
+  assert.match(api, /retained_orders_access/);
+});
+
+test("routine order and billing views exclude closed customer accounts", async () => {
+  const api = await readFile(new URL("../functions/api/[[path]].js", import.meta.url), "utf8");
+  assert.match(api, /COALESCE\(u\.account_status,'active'\)='active' ORDER BY o\.created_at DESC/);
+  assert.match(api, /COALESCE\(u\.account_status,'active'\)='active' ORDER BY i\.created_at DESC/);
+  assert.match(api, /COALESCE\(u\.account_status,'active'\)='active'\)\.bind\(x\.order_id,user\.id\)/);
+});
