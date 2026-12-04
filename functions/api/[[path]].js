@@ -74,6 +74,14 @@ async function ensureSupportTables(DB){
  try{await DB.prepare("ALTER TABLE support_chats ADD COLUMN customer_user_id TEXT").run();}catch(e){if(!String(e?.message||e).toLowerCase().includes("duplicate column"))throw e;}
  await DB.prepare("CREATE TABLE IF NOT EXISTS support_messages (id TEXT PRIMARY KEY, chat_id TEXT NOT NULL, sender_type TEXT NOT NULL CHECK(sender_type IN ('customer','executive')), message TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT (datetime('now')))").run();
 }
+async function ensureAccountDeletionOriginalPhone(DB){
+ const info=await DB.prepare("PRAGMA table_info(account_deletion_requests)").all();
+ if(!info.results.some(c=>c.name==="original_phone")){
+  try{await DB.prepare("ALTER TABLE account_deletion_requests ADD COLUMN original_phone TEXT").run();}
+  catch(e){if(!String(e?.message||e).toLowerCase().includes("duplicate column"))throw e;}
+ }
+ await DB.prepare("UPDATE account_deletion_requests SET original_phone=(SELECT phone FROM users WHERE users.id=account_deletion_requests.user_id) WHERE original_phone IS NULL AND EXISTS(SELECT 1 FROM users WHERE users.id=account_deletion_requests.user_id)").run();
+}
 async function ensureAccountDeletionFulfillmentToken(DB){
  const info=await DB.prepare("PRAGMA table_info(account_deletion_requests)").all();
  if(!info.results.some(c=>c.name==="fulfillment_token")){
@@ -373,12 +381,14 @@ async function handleRequest({request,env}) {
    await ensureSecurity(env.DB);
    if(await securityRateLimited(env.DB,request,"account_deletion_request",user.id,4,1,1440))return json({error:"You already have a recent request. Please wait for the clinic to review it."},429);
    await env.DB.prepare("CREATE TABLE IF NOT EXISTS account_deletion_requests (id TEXT PRIMARY KEY,user_id TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','verification_required','verified','processing','fulfilled','rejected')),patient_message TEXT NOT NULL DEFAULT '',admin_note TEXT NOT NULL DEFAULT '',reviewed_by TEXT,created_at TEXT NOT NULL DEFAULT (datetime('now')),updated_at TEXT NOT NULL DEFAULT (datetime('now')),reviewed_at TEXT,fulfilled_at TEXT)").run();
+   await ensureAccountDeletionOriginalPhone(env.DB);
    const active=await env.DB.prepare("SELECT id,status FROM account_deletion_requests WHERE user_id=? AND status NOT IN ('fulfilled','rejected') ORDER BY created_at DESC LIMIT 1").bind(user.id).first();
    if(active)return json({error:"You already have an open deletion request.",request:active},409);
    const x=await body(request),message=String(x?.message||"").trim();
    if(message.length>500)return json({error:"The optional message must be 500 characters or fewer."},400);
    const requestId=id();
-   await env.DB.prepare("INSERT INTO account_deletion_requests(id,user_id,patient_message) VALUES(?,?,?)").bind(requestId,user.id,message).run();
+   const snapshot=await env.DB.prepare("SELECT phone FROM users WHERE id=? AND role='customer'").bind(user.id).first();
+   await env.DB.prepare("INSERT INTO account_deletion_requests(id,user_id,patient_message,original_phone) VALUES(?,?,?,?)").bind(requestId,user.id,message,snapshot?.phone||null).run();
    await ensurePhase7(env.DB);await logPatientAudit(env.DB,user.id,"account_deletion_requested",user.id,"request_id="+requestId);
    await securityEvent(env.DB,request,"account_deletion_request",user.id);
    return json({ok:true,request:{id:requestId,status:"pending",created_at:new Date().toISOString()},message:"Your request has been submitted for administrator review. Your account remains active until the review process is completed."},201);
@@ -386,6 +396,7 @@ async function handleRequest({request,env}) {
   if(path==="/api/account-deletion-requests"&&method==="GET"){
    if(!user)return json({error:"Please sign in to view deletion requests."},401);
    await env.DB.prepare("CREATE TABLE IF NOT EXISTS account_deletion_requests (id TEXT PRIMARY KEY,user_id TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','verification_required','verified','processing','fulfilled','rejected')),patient_message TEXT NOT NULL DEFAULT '',admin_note TEXT NOT NULL DEFAULT '',reviewed_by TEXT,created_at TEXT NOT NULL DEFAULT (datetime('now')),updated_at TEXT NOT NULL DEFAULT (datetime('now')),reviewed_at TEXT,fulfilled_at TEXT)").run();
+   await ensureAccountDeletionOriginalPhone(env.DB);
    if(user.role==="admin"){
     const rows=await env.DB.prepare("SELECT r.id,r.status,r.patient_message,r.admin_note,r.created_at,r.updated_at,r.reviewed_at,r.fulfilled_at,u.id AS patient_user_id,u.name AS patient_name,u.email AS patient_email,u.phone AS patient_phone,a.name AS reviewer_name FROM account_deletion_requests r LEFT JOIN users u ON u.id=r.user_id LEFT JOIN users a ON a.id=r.reviewed_by ORDER BY CASE r.status WHEN 'pending' THEN 0 WHEN 'verification_required' THEN 1 WHEN 'verified' THEN 2 WHEN 'processing' THEN 3 ELSE 4 END,r.created_at DESC LIMIT 200").all();
     return json({requests:rows.results||[]});
@@ -399,11 +410,9 @@ async function handleRequest({request,env}) {
    if(!requestId||!chatId||!["belongs_to_patient","not_patient","uncertain"].includes(decision)||reason.length<10||reason.length>500)return json({error:"Provide a valid request, chat, review decision and reason (10–500 characters)."},400);
    await ensureSupportTables(env.DB);await ensurePhase7(env.DB);
    await env.DB.prepare("CREATE TABLE IF NOT EXISTS account_deletion_support_reviews (request_id TEXT NOT NULL,chat_id TEXT NOT NULL,decision TEXT NOT NULL CHECK(decision IN ('belongs_to_patient','not_patient','uncertain')),reason TEXT NOT NULL,reviewed_by TEXT NOT NULL,reviewed_at TEXT NOT NULL DEFAULT (datetime('now')),PRIMARY KEY(request_id,chat_id))").run();
-   const req=await env.DB.prepare("SELECT id,user_id,status FROM account_deletion_requests WHERE id=?").bind(requestId).first();
-   if(!req||["fulfilled","rejected"].includes(req.status))return json({error:"Deletion request not found or already closed."},404);
-   const patient=await env.DB.prepare("SELECT phone FROM users WHERE id=? AND role='customer'").bind(req.user_id).first();
-   if(!patient)return json({error:"The patient account for this request could not be verified."},404);
-   const chat=await env.DB.prepare("SELECT id FROM support_chats WHERE id=? AND (customer_user_id=? OR (customer_user_id IS NULL AND ?<>'' AND customer_phone=?))").bind(chatId,req.user_id,patient.phone||"",patient.phone||"").first();
+   const req=await env.DB.prepare("SELECT r.id,r.user_id,r.status,r.original_phone,u.role FROM account_deletion_requests r JOIN users u ON u.id=r.user_id WHERE r.id=?").bind(requestId).first();
+   if(!req||req.role!=="customer"||["fulfilled","rejected"].includes(req.status))return json({error:"Deletion request not found or already closed."},404);
+   const chat=await env.DB.prepare("SELECT id FROM support_chats WHERE id=? AND (customer_user_id=? OR (customer_user_id IS NULL AND ?<>'' AND customer_phone=?))").bind(chatId,req.user_id,req.original_phone||"",req.original_phone||"").first();
    if(!chat)return json({error:"That support conversation is not linked to this patient or a matching legacy phone record."},403);
    const auditDetails=("request_id="+requestId+"; chat_id="+chatId+"; decision="+decision+"; reason="+reason).slice(0,300);
    await env.DB.batch([
@@ -416,7 +425,8 @@ async function handleRequest({request,env}) {
    if(!user||user.role!=="admin")return json({error:"Administrator access required."},403);
    const requestId=new URL(request.url).searchParams.get("id")||"";
    await env.DB.prepare("CREATE TABLE IF NOT EXISTS account_deletion_requests (id TEXT PRIMARY KEY,user_id TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','verification_required','verified','processing','fulfilled','rejected')),patient_message TEXT NOT NULL DEFAULT '',admin_note TEXT NOT NULL DEFAULT '',reviewed_by TEXT,created_at TEXT NOT NULL DEFAULT (datetime('now')),updated_at TEXT NOT NULL DEFAULT (datetime('now')),reviewed_at TEXT,fulfilled_at TEXT)").run();
-    const requestRow=await env.DB.prepare("SELECT r.id,r.user_id,r.status,u.phone AS original_phone FROM account_deletion_requests r LEFT JOIN users u ON u.id=r.user_id WHERE r.id=?").bind(requestId).first();
+   await ensureAccountDeletionOriginalPhone(env.DB);
+    const requestRow=await env.DB.prepare("SELECT r.id,r.user_id,r.status,r.original_phone FROM account_deletion_requests r WHERE r.id=?").bind(requestId).first();
    if(!requestRow)return json({error:"Deletion request not found."},404);
    await ensureAccountStatus(env.DB);await ensurePatientRecords(env.DB);await ensurePhase7(env.DB);await ensurePhase8(env.DB);await ensureBilling(env.DB);await ensureLoyalty(env.DB);
  await env.DB.prepare("CREATE TABLE IF NOT EXISTS password_resets (id TEXT PRIMARY KEY,user_id TEXT NOT NULL,token_hash TEXT NOT NULL UNIQUE,expires_at TEXT NOT NULL,used_at TEXT,created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)").run();
@@ -462,6 +472,7 @@ async function handleRequest({request,env}) {
   if(path==="/api/admin/account-deletion-request"&&method==="PATCH"){
    if(!user||user.role!=="admin")return json({error:"Administrator access required."},403);
    await env.DB.prepare("CREATE TABLE IF NOT EXISTS account_deletion_requests (id TEXT PRIMARY KEY,user_id TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','verification_required','verified','processing','fulfilled','rejected')),patient_message TEXT NOT NULL DEFAULT '',admin_note TEXT NOT NULL DEFAULT '',reviewed_by TEXT,created_at TEXT NOT NULL DEFAULT (datetime('now')),updated_at TEXT NOT NULL DEFAULT (datetime('now')),reviewed_at TEXT,fulfilled_at TEXT)").run();
+   await ensureAccountDeletionOriginalPhone(env.DB);
    const x=await body(request),requestId=String(x?.id||""),status=String(x?.status||""),note=String(x?.admin_note||"").trim();
    if(!requestId||!["verification_required","verified","processing","fulfilled","rejected"].includes(status)||note.length<5||note.length>1000)return json({error:"Select a valid review status and enter an administrative note (5–1,000 characters)."},400);
    const current=await env.DB.prepare("SELECT id,user_id,status FROM account_deletion_requests WHERE id=?").bind(requestId).first();
@@ -472,8 +483,8 @@ async function handleRequest({request,env}) {
    if(status==="fulfilled"){
     await ensureSupportTables(env.DB);
     await env.DB.prepare("CREATE TABLE IF NOT EXISTS account_deletion_support_reviews (request_id TEXT NOT NULL,chat_id TEXT NOT NULL,decision TEXT NOT NULL CHECK(decision IN ('belongs_to_patient','not_patient','uncertain')),reason TEXT NOT NULL,reviewed_by TEXT NOT NULL,reviewed_at TEXT NOT NULL DEFAULT (datetime('now')),PRIMARY KEY(request_id,chat_id))").run();
-    const p=await env.DB.prepare("SELECT phone FROM users WHERE id=?").bind(current.user_id).first();
-    const unresolved=await env.DB.prepare("SELECT COUNT(*) AS n FROM support_chats c LEFT JOIN account_deletion_support_reviews r ON r.request_id=? AND r.chat_id=c.id WHERE (c.customer_user_id=? OR (?<>'' AND c.customer_user_id IS NULL AND c.customer_phone=?)) AND (r.decision IS NULL OR r.decision='uncertain')").bind(requestId,current.user_id,p?.phone||"",p?.phone||"").first();
+    const p=await env.DB.prepare("SELECT original_phone FROM account_deletion_requests WHERE id=? AND user_id=?").bind(requestId,current.user_id).first();
+    const unresolved=await env.DB.prepare("SELECT COUNT(*) AS n FROM support_chats c LEFT JOIN account_deletion_support_reviews r ON r.request_id=? AND r.chat_id=c.id WHERE (c.customer_user_id=? OR (?<>'' AND c.customer_user_id IS NULL AND c.customer_phone=?)) AND (r.decision IS NULL OR r.decision='uncertain')").bind(requestId,current.user_id,p?.original_phone||"",p?.original_phone||"").first();
     if(Number(unresolved?.n||0)>0)return json({error:"Review every linked or possible legacy support conversation before completing account closure."},409);
     try{
      await finalizePatientAccountDeletion(env.DB,requestId,current.user_id,user.id,note);
