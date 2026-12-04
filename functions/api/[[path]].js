@@ -391,13 +391,13 @@ async function handleRequest({request,env}) {
    await ensureSupportTables(env.DB);
    const uid=requestRow.user_id;
    const queries=[
-    ["appointments","SELECT COUNT(*) AS n FROM appointments a JOIN users u ON u.id=a.user_id WHERE COALESCE(u.account_status,'active')='active' WHERE user_id=?"],
-    ["orders","SELECT COUNT(*) AS n FROM orders o JOIN users u ON u.id=o.user_id WHERE COALESCE(u.account_status,'active')='active' WHERE user_id=?"],
+    ["appointments","SELECT COUNT(*) AS n FROM appointments WHERE user_id=?"],
+    ["orders","SELECT COUNT(*) AS n FROM orders WHERE user_id=?"],
     ["wishlist_items","SELECT COUNT(*) AS n FROM wishlist WHERE user_id=?" ],
     ["appointment_reminders","SELECT COUNT(*) AS n FROM appointment_reminder_log r JOIN appointments a ON a.id=r.appointment_id WHERE a.user_id=?" ],
     ["support_chats_matching_phone","SELECT COUNT(*) AS n FROM support_chats WHERE customer_phone=?"],
     ["support_messages_matching_phone","SELECT COUNT(*) AS n FROM support_messages m JOIN support_chats c ON c.id=m.chat_id WHERE c.customer_phone=?" ],
-    ["encrypted_clinical_records","SELECT COUNT(*) AS n FROM patient_records pr JOIN users u ON u.id=pr.patient_user_id WHERE COALESCE(u.account_status,'active')='active' WHERE patient_user_id=?"],
+    ["encrypted_clinical_records","SELECT COUNT(*) AS n FROM patient_records WHERE patient_user_id=?"],
     ["patient_consents","SELECT COUNT(*) AS n FROM patient_consents WHERE patient_user_id=?"],
     ["patient_notifications","SELECT COUNT(*) AS n FROM patient_notifications WHERE patient_user_id=?"],
     ["billing_invoices","SELECT COUNT(*) AS n FROM billing_invoices WHERE patient_user_id=?"],
@@ -583,7 +583,7 @@ async function handleRequest({request,env}) {
    if(!/^\d{4}-\d{2}-\d{2}$/.test(from)||!/^\d{4}-\d{2}-\d{2}$/.test(to)||from>to)return json({error:"Choose a valid date range."},400);
    const [summary,patients,appointments,orders,stock,paid,daily,payments,statuses,staff]=await Promise.all([
     env.DB.prepare("SELECT COUNT(*) AS invoice_count,COALESCE(SUM(i.total_amount),0) AS billed,COALESCE(SUM(i.paid_amount),0) AS collected,COALESCE(SUM(i.total_amount-i.paid_amount),0) AS outstanding FROM billing_invoices i LEFT JOIN users u ON u.id=i.patient_user_id WHERE date(i.created_at)>=? AND date(i.created_at)<=? AND (i.patient_user_id IS NULL OR COALESCE(u.account_status,'active')='active')").bind(from,to).first(),
-    env.DB.prepare("SELECT COUNT(*) AS n FROM users WHERE role='customer' AND COALESCE(account_status,'active')='active' AND COALESCE(account_status,'active')='active'").first(),
+    env.DB.prepare("SELECT COUNT(*) AS n FROM users WHERE role='customer' AND COALESCE(account_status,'active')='active' AND COALESCE(account_status,'active')='active' AND COALESCE(account_status,'active')='active'").first(),
     env.DB.prepare("SELECT COUNT(*) AS n FROM appointments a LEFT JOIN users u ON u.id=a.user_id WHERE date(a.created_at)>=? AND date(a.created_at)<=? AND (a.user_id IS NULL OR COALESCE(u.account_status,'active')='active')").bind(from,to).first(),
     env.DB.prepare("SELECT COUNT(*) AS n FROM orders o LEFT JOIN users u ON u.id=o.user_id WHERE date(o.created_at)>=? AND date(o.created_at)<=? AND COALESCE(u.account_status,'active')='active'").bind(from,to).first(),
     env.DB.prepare("SELECT SUM(CASE WHEN active=1 THEN 1 ELSE 0 END) AS active_products,SUM(CASE WHEN active=1 AND stock<=2 THEN 1 ELSE 0 END) AS low_stock_products FROM products").first(),
@@ -743,9 +743,9 @@ async function handleRequest({request,env}) {
    await ensurePhase7(env.DB);await ensurePatientRecords(env.DB);await ensureAccountStatus(env.DB);
    const [patients,records,appointments,orders,openAppts,openOrders]=await Promise.all([
     env.DB.prepare("SELECT COUNT(*) AS n FROM users WHERE role='customer'").first(),
-    env.DB.prepare("SELECT COUNT(*) AS n FROM patient_records").first(),
-    env.DB.prepare("SELECT COUNT(*) AS n FROM appointments").first(),
-    env.DB.prepare("SELECT COUNT(*) AS n FROM orders").first(),
+    env.DB.prepare("SELECT COUNT(*) AS n FROM patient_records pr JOIN users u ON u.id=pr.patient_user_id WHERE COALESCE(u.account_status,'active')='active'").first(),
+    env.DB.prepare("SELECT COUNT(*) AS n FROM appointments a JOIN users u ON u.id=a.user_id WHERE COALESCE(u.account_status,'active')='active'").first(),
+    env.DB.prepare("SELECT COUNT(*) AS n FROM orders o JOIN users u ON u.id=o.user_id WHERE COALESCE(u.account_status,'active')='active'").first(),
     env.DB.prepare("SELECT COUNT(*) AS n FROM appointments a JOIN users u ON u.id=a.user_id WHERE COALESCE(u.account_status,'active')='active' AND a.status NOT IN ('completed','cancelled')").first(),
     env.DB.prepare("SELECT COUNT(*) AS n FROM orders o JOIN users u ON u.id=o.user_id WHERE COALESCE(u.account_status,'active')='active' AND o.status NOT IN ('fulfilled','delivered','cancelled')").first()
    ]);
