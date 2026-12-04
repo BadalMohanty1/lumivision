@@ -875,8 +875,26 @@ async function handleRequest({request,env}) {
   if(path==="/api/admin/audit-logs"&&method==="GET"){
    if(!user||user.role!=="admin")return json({error:"Administrator access required."},403);
    await ensurePhase7(env.DB);
-   const rows=await env.DB.prepare("SELECT l.id,l.action,l.details,l.created_at,a.name AS actor_name,a.email AS actor_email,p.name AS patient_name,p.email AS patient_email FROM patient_audit_logs l LEFT JOIN users a ON a.id=l.actor_user_id LEFT JOIN users p ON p.id=l.target_user_id ORDER BY l.created_at DESC LIMIT 200").all();
+   await ensureAccountStatus(env.DB);
+   const rows=await env.DB.prepare("SELECT l.id,l.action,l.details,l.created_at,a.name AS actor_name,a.email AS actor_email,p.name AS patient_name,p.email AS patient_email FROM patient_audit_logs l LEFT JOIN users a ON a.id=l.actor_user_id LEFT JOIN users p ON p.id=l.target_user_id WHERE l.target_user_id IS NULL OR COALESCE(p.account_status,'active')='active' ORDER BY l.created_at DESC LIMIT 200").all();
    return json({logs:rows.results});
+  }
+  if(path==="/api/admin/retained-audit-logs"&&method==="GET"){
+   if(!user||user.role!=="admin")return json({error:"Administrator access required."},403);
+   const targetId=String(url.searchParams.get("user_id")||"").trim();
+   const reason=String(url.searchParams.get("reason")||"").trim();
+   const offset=Math.max(0,Math.min(100000,Math.floor(Number(url.searchParams.get("offset")||0)||0))),limit=100;
+   if(!targetId||targetId.length>128||reason.length<20||reason.length>500)return json({error:"Provide a patient user ID and a specific access reason of 20–500 characters."},400);
+   await ensureAccountStatus(env.DB);await ensurePhase7(env.DB);
+   const patient=await env.DB.prepare("SELECT id,account_status FROM users WHERE id=? AND role='customer'").bind(targetId).first();
+   if(!patient)return json({error:"Patient account not found."},404);
+   if(patient.account_status!=="closed")return json({error:"This controlled route is only for audit logs associated with closed accounts."},409);
+   await logPatientAudit(env.DB,user.id,"retained_audit_logs_access",patient.id,"reason="+reason+";offset="+offset+";limit="+limit);
+   const [count,rows]=await Promise.all([
+    env.DB.prepare("SELECT COUNT(*) AS n FROM patient_audit_logs WHERE target_user_id=? OR actor_user_id=?").bind(patient.id,patient.id).first(),
+    env.DB.prepare("SELECT l.id,l.action,l.details,l.created_at,a.name AS actor_name FROM patient_audit_logs l LEFT JOIN users a ON a.id=l.actor_user_id WHERE l.target_user_id=? OR l.actor_user_id=? ORDER BY l.created_at DESC LIMIT ? OFFSET ?").bind(patient.id,patient.id,limit,offset).all()
+   ]);
+   return json({logs:rows.results||[],pagination:{total:Number(count?.n||0),offset,limit,has_more:offset+(rows.results||[]).length<Number(count?.n||0)},access_notice:"Restricted audit-log access was logged before records were read. Patient contact fields are not returned."});
   }
   if(path==="/api/admin/notifications"&&method==="GET"){
    if(!user||user.role!=="admin")return json({error:"Administrator access required."},403);
