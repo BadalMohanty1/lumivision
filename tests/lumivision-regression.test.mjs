@@ -82,6 +82,23 @@ test("clinical records require administrator access and encryption configuration
   assert.match(api, /encryptPatientRecord\(payload,env\.PATIENT_RECORDS_KEY\)/);
 });
 
+
+test("self-service account deletion requires re-authentication and preserves operational records", async () => {
+  const api = await readFile(new URL("../functions/api/[[path]].js", import.meta.url), "utf8");
+  assert.match(api, /if\(path==="\\/api\\/account\\/delete"&&method==="POST"\)/);
+  assert.match(api, /confirmation!=="DELETE MY ACCOUNT"/);
+  assert.match(api, /passwordHash\(x\.password,current\.password_salt\)/);
+  assert.match(api, /deleted_at IS NULL/);
+  assert.match(api, /DELETE FROM sessions WHERE user_id=\?/);
+  assert.match(api, /UPDATE patient_consents SET status='revoked'/);
+  assert.match(api, /UPDATE patient_notifications SET recipient_phone='\\[redacted\\]'/);
+  const routeStart = api.indexOf('if(path==="/api/account/delete"&&method==="POST"){');
+  const routeEnd = api.indexOf('if(path==="/api/support/start"&&method==="POST"){', routeStart);
+  const route = api.slice(routeStart, routeEnd);
+  assert.doesNotMatch(route, /DELETE FROM appointments|DELETE FROM orders|DELETE FROM billing_invoices|DELETE FROM patient_records/);
+  assert.match(api, /u\.deleted_at IS NULL/);
+});
+
 test("database schema keeps accounts and appointments linked", async () => {
   const schema = await readFile(new URL("../schema.sql", import.meta.url), "utf8");
   assert.match(schema, /CREATE TABLE IF NOT EXISTS users/);
