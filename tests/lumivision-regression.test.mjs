@@ -419,3 +419,13 @@ test("fresh D1 schema includes account status and legacy migration precedes auth
   assert.ok(schema.includes("account_status TEXT NOT NULL DEFAULT 'active'"));
   assert.ok(api.includes("await ensureAccountStatus(env.DB);\n  const user=await requireAuth(request,env);"));
 });
+
+test("account status migration tolerates another request adding the column first", async () => {
+  const api = await readFile(new URL("../functions/api/[[path]].js", import.meta.url), "utf8");
+  const start = api.indexOf("async function ensureAccountStatus");
+  const end = api.indexOf("async function ensurePatientRecords", start);
+  const migration = api.slice(start, end);
+  assert.match(migration, /ALTER TABLE users ADD COLUMN account_status/);
+  assert.match(migration, /duplicate column/);
+  assert.match(migration, /catch\(e\)/);
+});
