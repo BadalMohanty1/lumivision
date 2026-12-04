@@ -2,7 +2,13 @@
 <html lang="en">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="theme-color" content="#174e49">
+<meta name="theme-color" content="#102d2a">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" type="image/svg+xml" href="/icons/lumivision-icon.svg">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="LUMIVISION">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="description" content="LUMIVISION Eye & Vision Care Clinic in Kakatpur, Odisha. Optometry-led vision assessment, eye care, paediatric vision care, myopia management and optical services.">
 <link rel="canonical" href="https://lumivision.in/">
 <meta property="og:type" content="website">
@@ -1578,5 +1584,12 @@ $('send-cart').addEventListener('click',async()=>{if(lvUser&&bag.length){try{awa
 const resetToken=new URLSearchParams(location.search).get('reset_token');if(resetToken){showAccount();$('reset-password-form').hidden=false;$('account-title').textContent='Reset your password';$('account-message').textContent='Choose a new password for your account.'}loadSession();loadPublicProducts();
 /* Run initial catalogue render only after esc() is defined in this script. */
 renderProducts();
+</script>
+<script>
+if ("serviceWorker" in navigator) {
+  window.addEventListener("load", () => {
+    navigator.serviceWorker.register("/sw.js", { scope: "/" }).catch(() => {});
+  });
+}
 </script>
 </body></html>
