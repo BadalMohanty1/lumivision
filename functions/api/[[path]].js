@@ -525,8 +525,9 @@ async function handleRequest({request,env}) {
   }
   if(path==="/api/billing/invoices"&&method==="GET"){
    if(!user)return json({error:"Please sign in."},401);
-   await ensureBilling(env.DB);
-   const rows=user.role==="admin"?await env.DB.prepare("SELECT i.*,u.name AS account_name FROM billing_invoices i LEFT JOIN users u ON u.id=i.patient_user_id ORDER BY i.created_at DESC LIMIT 300").all():await env.DB.prepare("SELECT * FROM billing_invoices WHERE patient_user_id=? ORDER BY created_at DESC LIMIT 100").bind(user.id).all();
+   await ensureBilling(env.DB);await ensureAccountStatus(env.DB);
+   // Routine billing screens exclude invoices linked to closed accounts. The records remain retained in D1 for separately authorised retention handling.
+   const rows=user.role==="admin"?await env.DB.prepare("SELECT i.*,u.name AS account_name FROM billing_invoices i LEFT JOIN users u ON u.id=i.patient_user_id WHERE i.patient_user_id IS NULL OR COALESCE(u.account_status,'active')='active' ORDER BY i.created_at DESC LIMIT 300").all():await env.DB.prepare("SELECT * FROM billing_invoices WHERE patient_user_id=? ORDER BY created_at DESC LIMIT 100").bind(user.id).all();
    return json({invoices:rows.results});
   }
   if(path==="/api/admin/billing/invoices"&&method==="POST"){
@@ -904,7 +905,8 @@ async function handleRequest({request,env}) {
    return json({ok:true,id:aid,status:"requested"},201);
   }
   if(path==="/api/orders"&&method==="GET"){
-   const rows=user.role==="admin"?await env.DB.prepare("SELECT o.*,u.name,u.email,u.phone FROM orders o JOIN users u ON u.id=o.user_id ORDER BY o.created_at DESC LIMIT 200").all():await env.DB.prepare("SELECT * FROM orders WHERE user_id=? ORDER BY created_at DESC").bind(user.id).all();return json({orders:rows.results});
+   if(user.role==="admin")await ensureAccountStatus(env.DB);
+   const rows=user.role==="admin"?await env.DB.prepare("SELECT o.*,u.name,u.email,u.phone FROM orders o JOIN users u ON u.id=o.user_id WHERE COALESCE(u.account_status,'active')='active' ORDER BY o.created_at DESC LIMIT 200").all():await env.DB.prepare("SELECT * FROM orders WHERE user_id=? ORDER BY created_at DESC").bind(user.id).all();return json({orders:rows.results});
   }
   if(path==="/api/orders"&&method==="POST"){
    const x=await body(request);if(!x||!Array.isArray(x.items)||x.items.length<1||x.items.length>30)return json({error:"Your bag is empty or too large."},400);
