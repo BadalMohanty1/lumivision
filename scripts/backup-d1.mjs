@@ -2,7 +2,8 @@ import { createCipheriv, createHash, randomBytes } from "node:crypto";
 import { createWriteStream } from "node:fs";
 import { appendFile, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import { execFile as execFileCallback } from "node:child_process";
 import { promisify } from "node:util";
 import { Readable, Transform } from "node:stream";
@@ -212,7 +213,7 @@ export async function runBackup(env = process.env) {
   }
 }
 
-const invokedPath = process.argv[1] ? new URL("file://" + process.argv[1]).href : "";
+const invokedPath = process.argv[1] ? pathToFileURL(resolve(process.argv[1])).href : "";
 if (invokedPath && import.meta.url === invokedPath) {
   runBackup().catch(error => {
     console.error("LUMIVISION D1 backup failed:", String(error?.message || error));
