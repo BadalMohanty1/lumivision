@@ -214,3 +214,45 @@ test("database backup snapshots are encrypted and expired snapshots are cleaned 
   assert.match(backup, /env\.BACKUPS\.delete\(object\.key\)/);
   assert.match(backup, /object\.uploaded\.getTime\(\)<cutoff/);
 });
+
+test("retained record endpoints paginate, audit before reading, and minimise returned fields", async () => {
+  const api = await readFile(new URL("../functions/api/[[path]].js", import.meta.url), "utf8");
+  const specs = [
+    ["/api/admin/retained-clinical-records", "retained_clinical_records_access"],
+    ["/api/admin/retained-financial-records", "retained_financial_records_access"],
+    ["/api/admin/retained-orders", "retained_orders_access"]
+  ];
+  for (const [route, auditAction] of specs) {
+    const start = api.indexOf('path==="' + route + '"');
+    const next = api.indexOf('if(path==="', start + 1);
+    assert.ok(start >= 0 && next > start, "missing or unterminated route " + route);
+    const block = api.slice(start, next);
+    const audit = block.indexOf(auditAction);
+    const read = block.indexOf("SELECT COUNT(*)");
+    assert.ok(audit >= 0 && read > audit, "audit must precede record reads for " + route);
+    assert.match(block, /LIMIT \\? OFFSET \\?/);
+    assert.match(block, /has_more/);
+  }
+  const financialStart = api.indexOf('path==="/api/admin/retained-financial-records"');
+  const financialEnd = api.indexOf('if(path==="/api/admin/retained-orders"', financialStart);
+  const financial = api.slice(financialStart, financialEnd);
+  assert.doesNotMatch(financial, /SELECT[^"]*customer_email|SELECT[^"]*customer_phone|SELECT[^"]*notes/);
+  assert.match(financial, /substr\\(reference,-4\\) AS reference_last4/);
+  const ordersStart = api.indexOf('path==="/api/admin/retained-orders"');
+  const ordersEnd = api.indexOf('if(path==="/api/admin/retained-support-chats"', ordersStart);
+  const orders = api.slice(ordersStart, ordersEnd);
+  assert.doesNotMatch(orders, /SELECT[^"]*notes/);
+  assert.match(orders, /items\.filter/);
+});
+
+test("deletion fulfilment uses a unique guarded token for concurrent request protection", async () => {
+  const api = await readFile(new URL("../functions/api/[[path]].js", import.meta.url), "utf8");
+  assert.match(api, /async function ensureAccountDeletionFulfillmentToken/);
+  assert.match(api, /ALTER TABLE account_deletion_requests ADD COLUMN fulfillment_token TEXT/);
+  const start = api.indexOf("async function finalizePatientAccountDeletion");
+  const end = api.indexOf("async function ensureLoyalty", start);
+  const finalizer = api.slice(start, end);
+  assert.match(finalizer, /const fulfillmentToken=id\(\)/);
+  assert.match(finalizer, /fulfillment_token=\?/);
+  assert.match(finalizer, /await DB\.batch\(statements\)/);
+});
