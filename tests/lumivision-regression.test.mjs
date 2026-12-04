@@ -230,19 +230,19 @@ test("retained record endpoints paginate, audit before reading, and minimise ret
     const audit = block.indexOf(auditAction);
     const read = block.indexOf("SELECT COUNT(*)");
     assert.ok(audit >= 0 && read > audit, "audit must precede record reads for " + route);
-    assert.match(block, /LIMIT \\? OFFSET \\?/);
+    assert.ok(block.includes("LIMIT ? OFFSET ?"), "expected bounded pagination for " + route);
     assert.match(block, /has_more/);
   }
   const financialStart = api.indexOf('path==="/api/admin/retained-financial-records"');
   const financialEnd = api.indexOf('if(path==="/api/admin/retained-orders"', financialStart);
   const financial = api.slice(financialStart, financialEnd);
   assert.doesNotMatch(financial, /SELECT[^"]*customer_email|SELECT[^"]*customer_phone|SELECT[^"]*notes/);
-  assert.match(financial, /substr\\(reference,-4\\) AS reference_last4/);
+  assert.ok(financial.includes("substr(reference,-4) AS reference_last4"));
   const ordersStart = api.indexOf('path==="/api/admin/retained-orders"');
   const ordersEnd = api.indexOf('if(path==="/api/admin/retained-support-chats"', ordersStart);
   const orders = api.slice(ordersStart, ordersEnd);
   assert.doesNotMatch(orders, /SELECT[^"]*notes/);
-  assert.match(orders, /items\.filter/);
+  assert.ok(orders.includes("items.filter"));
 });
 
 test("deletion fulfilment uses a unique guarded token for concurrent request protection", async () => {
