@@ -682,6 +682,24 @@ async function handleRequest({request,env}) {
    await logPatientAudit(env.DB,user.id,"retained_clinical_records_access",patient.id,"reason="+reason+";record_count="+records.length);
    return json({records,access_notice:"Restricted retained-record access was logged. Use only for the documented legal, clinical, or regulatory purpose."});
   }
+  if(path==="/api/admin/retained-financial-records"&&method==="GET"){
+   if(!user||user.role!=="admin")return json({error:"Administrator access required."},403);
+   const targetId=String(url.searchParams.get("user_id")||"").trim();
+   const reason=String(url.searchParams.get("reason")||"").trim();
+   if(!targetId||targetId.length>128||reason.length<20||reason.length>500)return json({error:"Provide a patient user ID and a specific access reason of 20–500 characters."},400);
+   await ensureAccountStatus(env.DB);await ensureBilling(env.DB);
+   const patient=await env.DB.prepare("SELECT id,account_status FROM users WHERE id=? AND role='customer'").bind(targetId).first();
+   if(!patient)return json({error:"Patient account not found."},404);
+   if(patient.account_status!=="closed")return json({error:"This controlled route is only for retained financial records of closed accounts."},409);
+   const invoices=await env.DB.prepare("SELECT id,customer_name,customer_email,customer_phone,items_json,subtotal,discount_amount,tax_amount,total_amount,paid_amount,payment_status,notes,created_by,created_at,updated_at FROM billing_invoices WHERE patient_user_id=? ORDER BY created_at DESC LIMIT 200").bind(patient.id).all();
+   const records=[];
+   for(const invoice of invoices.results||[]){
+    const payments=await env.DB.prepare("SELECT id,amount,payment_method,reference,received_by,created_at FROM billing_payments WHERE invoice_id=? ORDER BY created_at ASC").bind(invoice.id).all();
+    records.push({...invoice,payments:payments.results||[]});
+   }
+   await logPatientAudit(env.DB,user.id,"retained_financial_records_access",patient.id,"reason="+reason+";invoice_count="+records.length);
+   return json({invoices:records,access_notice:"Restricted retained-financial-record access was logged. Payment gateway secrets and credentials are not included."});
+  }
   if(path==="/api/admin/patient-timeline"&&method==="GET"){
    if(!user||user.role!=="admin")return json({error:"Administrator access required."},403);
    await ensurePhase7(env.DB);await ensurePatientRecords(env.DB);
