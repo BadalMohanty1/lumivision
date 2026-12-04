@@ -634,6 +634,25 @@ async function handleRequest({request,env}) {
    await logPatientAudit(env.DB,user.id,"patient_directory_view",null,"query="+q);
    return json({patients:rows.results});
   }
+  if(path==="/api/admin/retained-clinical-records"&&method==="GET"){
+   if(!user||user.role!=="admin")return json({error:"Administrator access required."},403);
+   const targetId=String(url.searchParams.get("user_id")||"").trim();
+   const reason=String(url.searchParams.get("reason")||"").trim();
+   if(!targetId||targetId.length>128||reason.length<20||reason.length>500)return json({error:"Provide a patient user ID and a specific access reason of 20–500 characters."},400);
+   await ensureAccountStatus(env.DB);await ensurePatientRecords(env.DB);
+   const patient=await env.DB.prepare("SELECT id,account_status FROM users WHERE id=? AND role='customer'").bind(targetId).first();
+   if(!patient)return json({error:"Patient account not found."},404);
+   if(patient.account_status!=="closed")return json({error:"This controlled route is only for retained records of closed accounts."},409);
+   const rows=await env.DB.prepare("SELECT id,record_date,record_type,iv,ciphertext,created_at FROM patient_records WHERE patient_user_id=? ORDER BY record_date DESC,created_at DESC LIMIT 100").bind(patient.id).all();
+   if(rows.results.length&&!env.PATIENT_RECORDS_KEY)return json({error:"Clinical record encryption key is not configured."},503);
+   const records=[];
+   for(const row of rows.results){
+    try{records.push({id:row.id,record_date:row.record_date,record_type:row.record_type,created_at:row.created_at,...await decryptPatientRecord(row.iv,row.ciphertext,env.PATIENT_RECORDS_KEY)})}
+    catch(e){console.error("Retained clinical record decrypt failed",row.id);return json({error:"A retained clinical record could not be decrypted. Check PATIENT_RECORDS_KEY."},500)}
+   }
+   await logPatientAudit(env.DB,user.id,"retained_clinical_records_access",patient.id,"reason="+reason+";record_count="+records.length);
+   return json({records,access_notice:"Restricted retained-record access was logged. Use only for the documented legal, clinical, or regulatory purpose."});
+  }
   if(path==="/api/admin/patient-timeline"&&method==="GET"){
    if(!user||user.role!=="admin")return json({error:"Administrator access required."},403);
    await ensurePhase7(env.DB);await ensurePatientRecords(env.DB);
