@@ -939,16 +939,17 @@ header .brand .wordmark-lumivision{
 @media(max-width:480px){#lv-free-assistant{left:12px;bottom:82px}#lv-assistant-panel{bottom:58px}.contact-float{z-index:40}}
 @media(prefers-reduced-motion:reduce){#lv-assistant-toggle{scroll-behavior:auto}}
 /* Keep the assistant panel hidden until the visitor opens it; use the clinic palette. */
-#lv-assistant-panel[hidden]{display:none!important}
-#lv-assistant-panel:not([hidden]){display:block!important}
+#lv-assistant-panel{display:none!important}
+#lv-free-assistant.lv-assistant-open #lv-assistant-panel{display:block!important}
 #lv-assistant-panel{background:#fbfaf5!important;border:1px solid #c6a66b!important;color:#173b32!important}
 #lv-assistant-toggle{background:#123b32!important;color:#f8f5eb!important;border-color:#c6a66b!important}
 #lv-assistant-toggle span:first-child{color:#e5c27d!important}
 </style>
 <script>
 (function(){var panel=document.getElementById("lv-assistant-panel"),toggle=document.getElementById("lv-assistant-toggle"),close=document.getElementById("lv-assistant-close"),body=document.getElementById("lv-assistant-body");if(!panel||!toggle)return;
-function setOpen(open){panel.hidden=!open;toggle.setAttribute("aria-expanded",String(open))}
-toggle.addEventListener("click",function(){setOpen(panel.hidden)});close.addEventListener("click",function(){setOpen(false)});
+function setOpen(open){panel.hidden=!open;document.getElementById("lv-free-assistant").classList.toggle("lv-assistant-open",open);toggle.setAttribute("aria-expanded",String(open))}
+setOpen(false);
+toggle.addEventListener("click",function(){setOpen(!document.getElementById("lv-free-assistant").classList.contains("lv-assistant-open"))});close.addEventListener("click",function(){setOpen(false)});
 var answers={
  appointment:"To request an appointment, please use the Appointments section on this website or contact our clinic on WhatsApp at +91 93485 28182. Your preferred slot is subject to clinic confirmation.",
  services:"LUMIVISION offers optometry-led vision assessment, refraction, spectacle and lens guidance, basic binocular vision screening and optical services. Specialist medical diagnosis or treatment is referred to an appropriate eye-care facility.",
