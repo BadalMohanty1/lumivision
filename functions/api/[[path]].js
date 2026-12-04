@@ -397,7 +397,7 @@ async function handleRequest({request,env}) {
    if(!user||user.role!=="admin")return json({error:"Administrator access required."},403);
    const x=await body(request),requestId=String(x?.request_id||""),chatId=String(x?.chat_id||""),decision=String(x?.decision||""),reason=String(x?.reason||"").trim();
    if(!requestId||!chatId||!["belongs_to_patient","not_patient","uncertain"].includes(decision)||reason.length<10||reason.length>500)return json({error:"Provide a valid request, chat, review decision and reason (10–500 characters)."},400);
-   await ensureSupportTables(env.DB);
+   await ensureSupportTables(env.DB);await ensurePhase7(env.DB);
    await env.DB.prepare("CREATE TABLE IF NOT EXISTS account_deletion_support_reviews (request_id TEXT NOT NULL,chat_id TEXT NOT NULL,decision TEXT NOT NULL CHECK(decision IN ('belongs_to_patient','not_patient','uncertain')),reason TEXT NOT NULL,reviewed_by TEXT NOT NULL,reviewed_at TEXT NOT NULL DEFAULT (datetime('now')),PRIMARY KEY(request_id,chat_id))").run();
    const req=await env.DB.prepare("SELECT id,user_id,status FROM account_deletion_requests WHERE id=?").bind(requestId).first();
    if(!req||["fulfilled","rejected"].includes(req.status))return json({error:"Deletion request not found or already closed."},404);
@@ -680,7 +680,7 @@ async function handleRequest({request,env}) {
    const targetId=String(url.searchParams.get("user_id")||"").trim();
    const reason=String(url.searchParams.get("reason")||"").trim();
    if(!targetId||targetId.length>128||reason.length<20||reason.length>500)return json({error:"Provide a patient user ID and a specific access reason of 20–500 characters."},400);
-   await ensureAccountStatus(env.DB);await ensurePatientRecords(env.DB);
+   await ensureAccountStatus(env.DB);await ensurePatientRecords(env.DB);await ensurePhase7(env.DB);
    const patient=await env.DB.prepare("SELECT id,account_status FROM users WHERE id=? AND role='customer'").bind(targetId).first();
    if(!patient)return json({error:"Patient account not found."},404);
    if(patient.account_status!=="closed")return json({error:"This controlled route is only for retained records of closed accounts."},409);
@@ -699,7 +699,7 @@ async function handleRequest({request,env}) {
    const targetId=String(url.searchParams.get("user_id")||"").trim();
    const reason=String(url.searchParams.get("reason")||"").trim();
    if(!targetId||targetId.length>128||reason.length<20||reason.length>500)return json({error:"Provide a patient user ID and a specific access reason of 20–500 characters."},400);
-   await ensureAccountStatus(env.DB);await ensureBilling(env.DB);
+   await ensureAccountStatus(env.DB);await ensureBilling(env.DB);await ensurePhase7(env.DB);
    const patient=await env.DB.prepare("SELECT id,account_status FROM users WHERE id=? AND role='customer'").bind(targetId).first();
    if(!patient)return json({error:"Patient account not found."},404);
    if(patient.account_status!=="closed")return json({error:"This controlled route is only for retained financial records of closed accounts."},409);
@@ -717,7 +717,7 @@ async function handleRequest({request,env}) {
    const targetId=String(url.searchParams.get("user_id")||"").trim();
    const reason=String(url.searchParams.get("reason")||"").trim();
    if(!targetId||targetId.length>128||reason.length<20||reason.length>500)return json({error:"Provide a patient user ID and a specific access reason of 20–500 characters."},400);
-   await ensureAccountStatus(env.DB);
+   await ensureAccountStatus(env.DB);await ensurePhase7(env.DB);
    const patient=await env.DB.prepare("SELECT id,account_status FROM users WHERE id=? AND role='customer'").bind(targetId).first();
    if(!patient)return json({error:"Patient account not found."},404);
    if(patient.account_status!=="closed")return json({error:"This controlled route is only for retained orders of closed accounts."},409);
