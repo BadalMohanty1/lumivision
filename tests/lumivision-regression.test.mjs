@@ -137,7 +137,7 @@ test("account closure and request fulfilment are committed in one guarded D1 bat
   assert.match(finalizer, /await DB\.batch\(statements\)/);
   assert.match(finalizer, /results\?\.\[0\]\?\.meta\?\.changes/);
   assert.match(finalizer, /already closed/);
-  assert.match(finalizer, /COALESCE\\(account_status,'active'\\)='active'/);
+  assert.ok(finalizer.includes("COALESCE(account_status,'active')='active'"));
   assert.match(finalizer, /fulfillment_token=\\?/);
   assert.match(api, /await finalizePatientAccountDeletion\(env\.DB,requestId,current\.user_id,user\.id,note\)/);
 });
