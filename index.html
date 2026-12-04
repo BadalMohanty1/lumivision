@@ -926,6 +926,29 @@ async function refreshAppointmentSlots(){
 appointmentDate.addEventListener('change',refreshAppointmentSlots);
 appointmentDate.addEventListener('input',refreshAppointmentSlots);
 loadTimesButton.addEventListener('click',refreshAppointmentSlots);
+
+appointmentDate.addEventListener('blur',()=>{if(appointmentDate.value&&appointmentTime.options.length<=1)refreshAppointmentSlots()});
+appointmentTime.addEventListener('focus',()=>{if(appointmentDate.value&&appointmentTime.options.length<=1)refreshAppointmentSlots()});
+document.getElementById('booking').addEventListener('submit',async function(e){
+ e.preventDefault();const status=document.getElementById('booking-message');
+ if(!lvUser){showAccount();$('account-message').textContent='Please sign in or create an account before requesting an appointment.';status.textContent='Sign in first, then submit your appointment request.';return}
+ const payload={service:$('service').value,patient_name:$('name').value.trim(),patient_phone:$('phone').value.trim(),patient_email:$('booking-email').value.trim(),patient_age:Number($('age').value),patient_gender:$('gender').value,preferred_date:$('date').value,preferred_time:$('time').value,notes:$('message').value.trim(),consent:$('booking-consent').checked};
+ const btn=this.querySelector('button[type="submit"]');btn.disabled=true;status.textContent='Submitting your appointment request…';
+ try{const result=await lvApi('appointments',{method:'POST',body:JSON.stringify(payload)});status.textContent='Your appointment request '+result.id+' has been received. Status: Requested. The clinic will contact you after reviewing your preferred date and time.';const successLayer=$('appointment-success');$('appointment-success-detail').textContent='Reference: '+result.id+' · '+payload.service+' · '+payload.preferred_date+' at '+payload.preferred_time;successLayer.hidden=false;successLayer.style.display='flex';$('appointment-success-close').focus();this.reset();$('name').value=lvUser.name||'';$('phone').value=lvUser.phone||'';$('booking-email').value=lvUser.email||'';$('gender').value='Prefer not to say';appointmentDate.min=new Date().toLocaleDateString('en-CA',{timeZone:'Asia/Kolkata'});$('time').innerHTML='<option value="">Choose a date first</option>';$('time').disabled=true;await loadDashboard()}
+ catch(err){status.textContent=err.message}finally{btn.disabled=false}
+});
+$('appointment-success-close').addEventListener('click',()=>{$('appointment-success').hidden=true;$('appointment-success').style.display='none'});$('appointment-success').addEventListener('click',e=>{if(e.target===$('appointment-success')){$('appointment-success').hidden=true;$('appointment-success').style.display='none'}});
+function prefillAppointmentContact(){if(!lvUser)return;$('name').value=lvUser.name||'';$('phone').value=lvUser.phone||'';$('booking-email').value=lvUser.email||''}
+prefillAppointmentContact();
+/* Independent delegated retry: keeps the button usable if an earlier page handler fails. */
+document.addEventListener('click',function(event){
+ const button=event.target.closest('#load-times');
+ if(!button)return;
+ event.preventDefault();
+ const dateInput=document.getElementById('date');
+ if(!dateInput||!dateInput.value){bookingMessage.textContent='Please select your preferred date first.';return;}
+ refreshAppointmentSlots();
+},true);
 </script>
 <!-- LUMIVISION luxury storefront release: 2026-12-03 -->
 
