@@ -700,6 +700,20 @@ async function handleRequest({request,env}) {
    await logPatientAudit(env.DB,user.id,"retained_financial_records_access",patient.id,"reason="+reason+";invoice_count="+records.length);
    return json({invoices:records,access_notice:"Restricted retained-financial-record access was logged. Payment gateway secrets and credentials are not included."});
   }
+  if(path==="/api/admin/retained-orders"&&method==="GET"){
+   if(!user||user.role!=="admin")return json({error:"Administrator access required."},403);
+   const targetId=String(url.searchParams.get("user_id")||"").trim();
+   const reason=String(url.searchParams.get("reason")||"").trim();
+   if(!targetId||targetId.length>128||reason.length<20||reason.length>500)return json({error:"Provide a patient user ID and a specific access reason of 20–500 characters."},400);
+   await ensureAccountStatus(env.DB);
+   const patient=await env.DB.prepare("SELECT id,account_status FROM users WHERE id=? AND role='customer'").bind(targetId).first();
+   if(!patient)return json({error:"Patient account not found."},404);
+   if(patient.account_status!=="closed")return json({error:"This controlled route is only for retained orders of closed accounts."},409);
+   const rows=await env.DB.prepare("SELECT id,items_json,total_amount,status,created_at FROM orders WHERE user_id=? ORDER BY created_at DESC LIMIT 200").bind(patient.id).all();
+   const orders=(rows.results||[]).map(row=>{let items=[];try{items=JSON.parse(row.items_json||"[]")}catch{}return {id:row.id,items,total_amount:row.total_amount,status:row.status,created_at:row.created_at}});
+   await logPatientAudit(env.DB,user.id,"retained_orders_access",patient.id,"reason="+reason+";order_count="+orders.length);
+   return json({orders,access_notice:"Restricted retained-order access was logged. Payment gateway identifiers and order-note payloads are not included."});
+  }
   if(path==="/api/admin/patient-timeline"&&method==="GET"){
    if(!user||user.role!=="admin")return json({error:"Administrator access required."},403);
    await ensurePhase7(env.DB);await ensurePatientRecords(env.DB);
