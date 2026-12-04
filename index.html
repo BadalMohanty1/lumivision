@@ -1411,7 +1411,7 @@ async function loadAccountDeletionStatus(){
   host.innerHTML=rows.length?rows.map(r=>'<div style="border:1px solid #465044;padding:10px;margin:8px 0"><strong>Request '+esc(r.id)+'</strong><p>Status: <strong>'+esc(r.status.replaceAll('_',' '))+'</strong></p><p>Submitted: '+esc(r.created_at||'')+'</p>'+(r.admin_note?'<p>Clinic update: '+esc(r.admin_note)+'</p>':'')+'</div>').join(''):'No account deletion request submitted.';
  }catch(e){host.textContent='Unable to load deletion request status: '+e.message}
 }
-async async function showDeletionInventory(requestId){
+async function showDeletionInventory(requestId){
  const host=$('admin-account-deletion-list');host.textContent='Loading linked-record inventory…';
  try{const d=await lvApi('admin/account-deletion-request/inventory?id='+encodeURIComponent(requestId));const labels={appointments:'Appointments',orders:'Orders',encrypted_clinical_records:'Encrypted clinical records',patient_consents:'Consent records',patient_notifications:'Patient notifications',billing_invoices:'Billing invoices',loyalty_membership:'Loyalty membership',loyalty_transactions:'Loyalty transactions',audit_entries_as_actor:'Audit entries (actor)',audit_entries_as_target:'Audit entries (patient)'};
   const rows=Object.entries(d.counts||{}).map(([k,v])=>'<tr><td style="padding:6px;border-bottom:1px solid #465044">'+esc(labels[k]||k)+'</td><td style="padding:6px;text-align:right;border-bottom:1px solid #465044">'+Number(v)+'</td></tr>').join('');
