@@ -189,7 +189,7 @@ async function ensureInventory(DB){
  await DB.prepare("CREATE INDEX IF NOT EXISTS inventory_movements_date ON inventory_movements(created_at DESC)").run();
  await DB.prepare("INSERT INTO inventory_movements(id,product_id,movement_type,quantity_change,unit_cost,reference,reason,created_by) SELECT lower(hex(randomblob(16))),p.id,'adjustment',p.stock,0,'OPENING','Opening balance when movement ledger was enabled','system' FROM products p WHERE p.stock>0 AND NOT EXISTS(SELECT 1 FROM inventory_movements m WHERE m.product_id=p.id)").run();
 }
-async function auth(req,env){const token=getCookie(req,"lv_session");if(!token)return null;const th=await hash(token);const row=await env.DB.prepare("SELECT u.id,u.email,u.name,u.phone,u.role FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND s.expires_at>datetime('now')").bind(th).first();return row||null}
+async function auth(req,env){const token=getCookie(req,"lv_session");if(!token)return null;const th=await hash(token);const row=await env.DB.prepare("SELECT u.id,u.email,u.name,u.phone,u.role FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND s.expires_at>datetime('now') AND COALESCE(u.account_status,'active')='active'").bind(th).first();return row||null}
 async function requireAuth(req,env){const user=await auth(req,env);return user}
 async function handleRequest({request,env}) {
  if(!env.DB)return json({error:"Authentication database is not connected yet. Please finish the Cloudflare D1 setup."},503);
@@ -376,7 +376,8 @@ async function handleRequest({request,env}) {
   if(path==="/api/admin/account-deletion-request/inventory"&&method==="GET"){
    if(!user||user.role!=="admin")return json({error:"Administrator access required."},403);
    const requestId=new URL(request.url).searchParams.get("id")||"";
-   const requestRow=await env.DB.prepare("SELECT r.id,r.user_id,r.status,u.phone AS original_phone FROM account_deletion_requests r LEFT JOIN users u ON u.id=r.user_id WHERE r.id=?").bind(requestId).first();
+   await env.DB.prepare("CREATE TABLE IF NOT EXISTS account_deletion_requests (id TEXT PRIMARY KEY,user_id TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','verification_required','verified','processing','fulfilled','rejected')),patient_message TEXT NOT NULL DEFAULT '',admin_note TEXT NOT NULL DEFAULT '',reviewed_by TEXT,created_at TEXT NOT NULL DEFAULT (datetime('now')),updated_at TEXT NOT NULL DEFAULT (datetime('now')),reviewed_at TEXT,fulfilled_at TEXT)").run();
+    const requestRow=await env.DB.prepare("SELECT r.id,r.user_id,r.status,u.phone AS original_phone FROM account_deletion_requests r LEFT JOIN users u ON u.id=r.user_id WHERE r.id=?").bind(requestId).first();
    if(!requestRow)return json({error:"Deletion request not found."},404);
    await ensureAccountStatus(env.DB);await ensurePatientRecords(env.DB);await ensurePhase7(env.DB);await ensurePhase8(env.DB);await ensureBilling(env.DB);await ensureLoyalty(env.DB);
  await env.DB.prepare("CREATE TABLE IF NOT EXISTS password_resets (id TEXT PRIMARY KEY,user_id TEXT NOT NULL,token_hash TEXT NOT NULL UNIQUE,expires_at TEXT NOT NULL,used_at TEXT,created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)").run();
@@ -625,7 +626,7 @@ async function handleRequest({request,env}) {
    await ensureAccountStatus(env.DB);await ensurePhase7(env.DB);
    const q=(url.searchParams.get("q")||"").trim().slice(0,100);
    const like="%"+q+"%";
-   const rows=await env.DB.prepare("SELECT u.id,u.name,u.email,u.phone,u.created_at,(SELECT COUNT(*) FROM patient_records pr WHERE pr.patient_user_id=u.id) AS record_count,(SELECT COUNT(*) FROM appointments ap WHERE ap.user_id=u.id) AS appointment_count FROM users u WHERE u.role='customer' AND (?='' OR u.name LIKE ? OR u.email LIKE ? OR COALESCE(u.phone,'') LIKE ?) ORDER BY u.name LIMIT 100").bind(q,like,like,like).all();
+   const rows=await env.DB.prepare("SELECT u.id,u.name,u.email,u.phone,u.created_at,(SELECT COUNT(*) FROM patient_records pr WHERE pr.patient_user_id=u.id) AS record_count,(SELECT COUNT(*) FROM appointments ap WHERE ap.user_id=u.id) AS appointment_count FROM users u WHERE u.role='customer' AND COALESCE(u.account_status,'active')='active' AND (?='' OR u.name LIKE ? OR u.email LIKE ? OR COALESCE(u.phone,'') LIKE ?) ORDER BY u.name LIMIT 100").bind(q,like,like,like).all();
    await logPatientAudit(env.DB,user.id,"patient_directory_view",null,"query="+q);
    return json({patients:rows.results});
   }
@@ -655,7 +656,7 @@ async function handleRequest({request,env}) {
    if(method==="POST"){
     const x=await body(request),email=String(x?.email||"").trim().toLowerCase(),type=String(x?.consent_type||"").trim(),status=x?.status;
     if(!validEmail(email)||!["clinical_records","appointment_communications","data_processing","whatsapp_notifications"].includes(type)||!["granted","declined","revoked"].includes(status)||typeof (x.notes||"")!=="string"||(x.notes||"").length>500)return json({error:"Check patient email, consent type, status and notes."},400);
-    const patient=await env.DB.prepare("SELECT id FROM users WHERE email=? AND role='customer'").bind(email).first();if(!patient)return json({error:"Patient account not found."},404);
+    const patient=await env.DB.prepare("SELECT id,account_status FROM users WHERE email=? AND role='customer'").bind(email).first();if(!patient)return json({error:"Patient account not found."},404);if(patient.account_status==="closed")return json({error:"Consent records for this closed account are unavailable through routine access."},403);
     await env.DB.prepare("INSERT INTO patient_consents(patient_user_id,consent_type,status,notes,recorded_by,updated_at) VALUES(?,?,?,?,?,datetime('now')) ON CONFLICT(patient_user_id,consent_type) DO UPDATE SET status=excluded.status,notes=excluded.notes,recorded_by=excluded.recorded_by,updated_at=datetime('now')").bind(patient.id,type,status,(x.notes||"").trim(),user.id).run();
     await logPatientAudit(env.DB,user.id,"patient_consent_"+status,patient.id,type);
     return json({ok:true,message:"Consent status recorded."});
@@ -686,7 +687,7 @@ async function handleRequest({request,env}) {
   if(path==="/api/admin/notifications"&&method==="GET"){
    if(!user||user.role!=="admin")return json({error:"Administrator access required."},403);
    await ensurePhase8(env.DB);
-   const rows=await env.DB.prepare("SELECT n.id,n.notification_type,n.recipient_phone,n.related_id,n.provider_message_id,n.status,n.error,n.created_at,u.name AS patient_name,u.email AS patient_email FROM patient_notifications n LEFT JOIN users u ON u.id=n.patient_user_id ORDER BY n.created_at DESC LIMIT 100").all();
+   const rows=await env.DB.prepare("SELECT n.id,n.notification_type,n.recipient_phone,n.related_id,n.provider_message_id,n.status,n.error,n.created_at,u.name AS patient_name,u.email AS patient_email FROM patient_notifications n LEFT JOIN users u ON u.id=n.patient_user_id WHERE COALESCE(u.account_status,'active')='active' ORDER BY n.created_at DESC LIMIT 100").all();
    return json({notifications:rows.results});
   }
   if(path==="/api/admin/notifications/send"&&method==="POST"){
