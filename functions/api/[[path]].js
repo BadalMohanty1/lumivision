@@ -616,7 +616,7 @@ async function handleRequest({request,env}) {
 
   if(path==="/api/admin/patients"&&method==="GET"){
    if(!user||user.role!=="admin")return json({error:"Administrator access required."},403);
-   await ensurePhase7(env.DB);
+   await ensureAccountStatus(env.DB);await ensurePhase7(env.DB);
    const q=(url.searchParams.get("q")||"").trim().slice(0,100);
    const like="%"+q+"%";
    const rows=await env.DB.prepare("SELECT u.id,u.name,u.email,u.phone,u.created_at,(SELECT COUNT(*) FROM patient_records pr WHERE pr.patient_user_id=u.id) AS record_count,(SELECT COUNT(*) FROM appointments ap WHERE ap.user_id=u.id) AS appointment_count FROM users u WHERE u.role='customer' AND (?='' OR u.name LIKE ? OR u.email LIKE ? OR COALESCE(u.phone,'') LIKE ?) ORDER BY u.name LIMIT 100").bind(q,like,like,like).all();
@@ -662,7 +662,7 @@ async function handleRequest({request,env}) {
   }
   if(path==="/api/admin/follow-ups"&&method==="GET"){
    if(!user||user.role!=="admin")return json({error:"Administrator access required."},403);
-   await ensurePatientRecords(env.DB);await ensurePhase7(env.DB);
+   await ensureAccountStatus(env.DB);await ensurePatientRecords(env.DB);await ensurePhase7(env.DB);
    if(!env.PATIENT_RECORDS_KEY)return json({error:"Clinical record encryption key is not configured."},503);
    const rows=await env.DB.prepare("SELECT pr.id,pr.patient_user_id,pr.record_date,pr.record_type,pr.iv,pr.ciphertext,u.name,u.email,u.phone FROM patient_records pr JOIN users u ON u.id=pr.patient_user_id WHERE COALESCE(u.account_status,'active')='active' ORDER BY pr.record_date DESC LIMIT 500").all();
    const today=new Date().toISOString().slice(0,10),items=[];
