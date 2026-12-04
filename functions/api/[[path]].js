@@ -104,7 +104,7 @@ async function finalizePatientAccountDeletion(DB,requestId,userId,adminId,note){
  const replacementEmail="closed+"+userId.replace(/[^a-zA-Z0-9_-]/g,"").slice(0,80)+"@deleted.invalid";
  const randomSalt=id(),randomPassword=id()+id(),replacementHash=await passwordHash(randomPassword,randomSalt);
  const sensitiveSubjectHashes=[
-  await hash("lv-subject:"+String(patient.email||"").trim().toLowerCase()),
+  await hash("lv-subject:"+(String(patient.email||"").trim()?String(patient.email).trim().toLowerCase():"missing-email:"+userId)),
   await hash("lv-subject:"+String(userId||"").trim().toLowerCase())
  ];
  const gate="EXISTS(SELECT 1 FROM account_deletion_requests WHERE id=? AND user_id=? AND status='fulfilled' AND fulfillment_token=?)";
@@ -470,7 +470,7 @@ async function handleRequest({request,env}) {
     const row=key.startsWith("support_")
      ?await env.DB.prepare(sql).bind(uid,requestRow.original_phone||"",requestRow.original_phone||"").first()
      :key==="security_events_by_subject"
-      ?await env.DB.prepare(sql).bind(await hash("lv-subject:"+String(requestRow.original_email||"").trim().toLowerCase()),await hash("lv-subject:"+String(uid).trim().toLowerCase())).first()
+      ?await env.DB.prepare(sql).bind(await hash("lv-subject:"+(String(requestRow.original_email||"").trim()?String(requestRow.original_email).trim().toLowerCase():"missing-email:"+uid)),await hash("lv-subject:"+String(uid).trim().toLowerCase())).first()
       :await env.DB.prepare(sql).bind(uid).first();
     counts[key]=Number(row?.n||0);
    }
