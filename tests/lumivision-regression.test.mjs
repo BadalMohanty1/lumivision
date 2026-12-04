@@ -205,3 +205,12 @@ test("loyalty adjustments are blocked for closed customer accounts", async () =>
   assert.match(block, /SELECT id,account_status FROM users WHERE email=\?/);
   assert.match(block, /patient\.account_status==="closed"/);
 });
+
+test("database backup snapshots are encrypted and expired snapshots are cleaned up", async () => {
+  const backup = await readFile(new URL("../backup-worker.js", import.meta.url), "utf8");
+  assert.match(backup, /const RETENTION_DAYS = 30/);
+  assert.match(backup, /name:"AES-GCM"/);
+  assert.match(backup, /BACKUP_ENCRYPTION_KEY/);
+  assert.match(backup, /env\.BACKUPS\.delete\(object\.key\)/);
+  assert.match(backup, /object\.uploaded\.getTime\(\)<cutoff/);
+});
