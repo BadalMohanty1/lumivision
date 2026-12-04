@@ -408,7 +408,7 @@ async function handleRequest({request,env}) {
    if(!user||user.role!=="admin")return json({error:"Administrator access required."},403);
    const x=await body(request),requestId=String(x?.request_id||""),chatId=String(x?.chat_id||""),decision=String(x?.decision||""),reason=String(x?.reason||"").trim();
    if(!requestId||!chatId||!["belongs_to_patient","not_patient","uncertain"].includes(decision)||reason.length<10||reason.length>500)return json({error:"Provide a valid request, chat, review decision and reason (10–500 characters)."},400);
-   await ensureSupportTables(env.DB);await ensurePhase7(env.DB);
+   await ensureSupportTables(env.DB);await ensurePhase7(env.DB);await ensureAccountDeletionOriginalPhone(env.DB);
    await env.DB.prepare("CREATE TABLE IF NOT EXISTS account_deletion_support_reviews (request_id TEXT NOT NULL,chat_id TEXT NOT NULL,decision TEXT NOT NULL CHECK(decision IN ('belongs_to_patient','not_patient','uncertain')),reason TEXT NOT NULL,reviewed_by TEXT NOT NULL,reviewed_at TEXT NOT NULL DEFAULT (datetime('now')),PRIMARY KEY(request_id,chat_id))").run();
    const req=await env.DB.prepare("SELECT r.id,r.user_id,r.status,r.original_phone,u.role FROM account_deletion_requests r JOIN users u ON u.id=r.user_id WHERE r.id=?").bind(requestId).first();
    if(!req||req.role!=="customer"||["fulfilled","rejected"].includes(req.status))return json({error:"Deletion request not found or already closed."},404);
