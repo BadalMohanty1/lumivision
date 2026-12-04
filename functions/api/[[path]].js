@@ -89,7 +89,7 @@ async function finalizePatientAccountDeletion(DB,requestId,userId,adminId,note){
   DB.prepare("UPDATE users SET email=?,name='Closed account',phone=NULL,password_hash=?,password_salt=? WHERE id=? AND role='customer'").bind(replacementEmail,replacementHash,randomSalt,userId)
  ];
  await DB.batch(statements);
- await logPatientAudit(DB,adminId,"account_deletion_data_minimised",userId,"request_id="+requestId+"; direct contact fields cleared; retained source records require separate access-control review);
+ await logPatientAudit(DB,adminId,"account_deletion_data_minimised",userId,"request_id="+requestId+"; direct contact fields cleared where supported; retained source records require separate access-control review.");
 }
 async function ensureLoyalty(DB){
  await DB.prepare("CREATE TABLE IF NOT EXISTS loyalty_memberships (customer_user_id TEXT PRIMARY KEY REFERENCES users(id),status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active','withdrawn')),enrolled_at TEXT NOT NULL DEFAULT (datetime('now')),updated_at TEXT NOT NULL DEFAULT (datetime('now')))").run();
