@@ -85,7 +85,7 @@ async function finalizePatientAccountDeletion(DB,requestId,userId,adminId,note){
  const replacementEmail="closed+"+userId.replace(/[^a-zA-Z0-9_-]/g,"").slice(0,80)+"@deleted.invalid";
  const randomSalt=id(),randomPassword=id()+id(),replacementHash=await passwordHash(randomPassword,randomSalt);
  const statements=[
-  DB.prepare("UPDATE support_chats SET status='closed',updated_at=datetime('now') WHERE customer_user_id=?").bind(userId),
+  DB.prepare("UPDATE support_chats SET status='closed',updated_at=datetime('now') WHERE customer_user_id=? OR id IN (SELECT chat_id FROM account_deletion_support_reviews WHERE request_id=? AND decision='belongs_to_patient')").bind(userId,requestId),
   DB.prepare("DELETE FROM sessions WHERE user_id=?").bind(userId),
   DB.prepare("DELETE FROM password_resets WHERE user_id=?").bind(userId),
   DB.prepare("DELETE FROM newsletter_subscribers WHERE lower(email)=lower(?)").bind(patient.email),
@@ -379,6 +379,19 @@ async function handleRequest({request,env}) {
    const rows=await env.DB.prepare("SELECT id,status,patient_message,admin_note,created_at,updated_at,reviewed_at,fulfilled_at FROM account_deletion_requests WHERE user_id=? ORDER BY created_at DESC LIMIT 20").bind(user.id).all();
    return json({requests:rows.results||[]});
   }
+  if(path==="/api/admin/account-deletion-request/support-review"&&method==="POST"){
+   if(!user||user.role!=="admin")return json({error:"Administrator access required."},403);
+   const x=await body(request),requestId=String(x?.request_id||""),chatId=String(x?.chat_id||""),decision=String(x?.decision||""),reason=String(x?.reason||"").trim();
+   if(!requestId||!chatId||!["belongs_to_patient","not_patient","uncertain"].includes(decision)||reason.length<10||reason.length>500)return json({error:"Provide a valid request, chat, review decision and reason (10–500 characters)."},400);
+   await ensureSupportTables(env.DB);
+   await env.DB.prepare("CREATE TABLE IF NOT EXISTS account_deletion_support_reviews (request_id TEXT NOT NULL,chat_id TEXT NOT NULL,decision TEXT NOT NULL CHECK(decision IN ('belongs_to_patient','not_patient','uncertain')),reason TEXT NOT NULL,reviewed_by TEXT NOT NULL,reviewed_at TEXT NOT NULL DEFAULT (datetime('now')),PRIMARY KEY(request_id,chat_id))").run();
+   const req=await env.DB.prepare("SELECT id,user_id,status FROM account_deletion_requests WHERE id=?").bind(requestId).first();
+   const chat=await env.DB.prepare("SELECT id FROM support_chats WHERE id=?").bind(chatId).first();
+   if(!req||!chat||["fulfilled","rejected"].includes(req.status))return json({error:"Deletion request or support conversation not found or already closed."},404);
+   await env.DB.prepare("INSERT INTO account_deletion_support_reviews(request_id,chat_id,decision,reason,reviewed_by,reviewed_at) VALUES(?,?,?,?,?,datetime('now')) ON CONFLICT(request_id,chat_id) DO UPDATE SET decision=excluded.decision,reason=excluded.reason,reviewed_by=excluded.reviewed_by,reviewed_at=datetime('now')").bind(requestId,chatId,decision,reason,user.id).run();
+   await logPatientAudit(env.DB,user.id,"account_deletion_support_chat_review",req.user_id,"request_id="+requestId+"; chat_id="+chatId+"; decision="+decision+"; reason="+reason);
+   return json({ok:true,decision,message:"Support-chat review saved and audit logged."});
+  }
   if(path==="/api/admin/account-deletion-request/inventory"&&method==="GET"){
    if(!user||user.role!=="admin")return json({error:"Administrator access required."},403);
    const requestId=new URL(request.url).searchParams.get("id")||"";
@@ -389,6 +402,7 @@ async function handleRequest({request,env}) {
  await env.DB.prepare("CREATE TABLE IF NOT EXISTS password_resets (id TEXT PRIMARY KEY,user_id TEXT NOT NULL,token_hash TEXT NOT NULL UNIQUE,expires_at TEXT NOT NULL,used_at TEXT,created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)").run();
  await env.DB.prepare("CREATE TABLE IF NOT EXISTS newsletter_subscribers (email TEXT PRIMARY KEY COLLATE NOCASE, consent_at TEXT NOT NULL DEFAULT (datetime('now')), source TEXT NOT NULL DEFAULT ('website'), status TEXT NOT NULL DEFAULT ('subscribed'))").run();
    await ensureSupportTables(env.DB);
+   await env.DB.prepare("CREATE TABLE IF NOT EXISTS account_deletion_support_reviews (request_id TEXT NOT NULL,chat_id TEXT NOT NULL,decision TEXT NOT NULL CHECK(decision IN ('belongs_to_patient','not_patient','uncertain')),reason TEXT NOT NULL,reviewed_by TEXT NOT NULL,reviewed_at TEXT NOT NULL DEFAULT (datetime('now')),PRIMARY KEY(request_id,chat_id))").run();
    const uid=requestRow.user_id;
    const queries=[
     ["appointments","SELECT COUNT(*) AS n FROM appointments WHERE user_id=?"],
@@ -412,9 +426,10 @@ async function handleRequest({request,env}) {
    ];
    const counts={};
    for(const [key,sql] of queries){const value=key.includes("support_")?(requestRow.original_phone||""):uid;const row=await env.DB.prepare(sql).bind(value).first();counts[key]=Number(row?.n||0)}
+   const supportChats=await env.DB.prepare("SELECT c.id,c.customer_name,c.customer_phone,c.customer_user_id,c.status,c.created_at,CASE WHEN c.customer_user_id=? THEN 'linked_account' ELSE 'legacy_phone_match' END AS match_type,r.decision,r.reason,r.reviewed_at FROM support_chats c LEFT JOIN account_deletion_support_reviews r ON r.request_id=? AND r.chat_id=c.id WHERE c.customer_user_id=? OR (?<>'' AND c.customer_user_id IS NULL AND c.customer_phone=?) ORDER BY c.created_at DESC LIMIT 100").bind(uid,requestId,uid,requestRow.original_phone||"",requestRow.original_phone||"").all();
    const patient=await env.DB.prepare("SELECT id,name,email,phone,created_at,account_status FROM users WHERE id=? AND role='customer'").bind(uid).first();
    await logPatientAudit(env.DB,user.id,"account_deletion_inventory_view",uid,"request_id="+requestId);
-   return json({request_id:requestId,status:requestRow.status,patient,counts,warning:"Inventory counts identify linked records; they do not determine which records may legally be erased. Review each category and applicable retention obligations before processing."});
+   return json({request_id:requestId,status:requestRow.status,patient,counts,support_chats:supportChats.results||[],warning:"Inventory counts identify linked records; they do not determine which records may legally be erased. Review each category and applicable retention obligations before processing."});
   }
   if(path==="/api/admin/account-deletion-request"&&method==="PATCH"){
    if(!user||user.role!=="admin")return json({error:"Administrator access required."},403);
@@ -427,6 +442,11 @@ async function handleRequest({request,env}) {
    if(!allowed[current.status]?.includes(status))return json({error:"That status transition is not allowed. Refresh the request list."},409);
    if(status==="fulfilled"&&x.confirm_retention_review!==true)return json({error:"Confirm that the linked clinical, appointment, order and financial records were reviewed before processing account closure."},400);
    if(status==="fulfilled"){
+    await ensureSupportTables(env.DB);
+    await env.DB.prepare("CREATE TABLE IF NOT EXISTS account_deletion_support_reviews (request_id TEXT NOT NULL,chat_id TEXT NOT NULL,decision TEXT NOT NULL CHECK(decision IN ('belongs_to_patient','not_patient','uncertain')),reason TEXT NOT NULL,reviewed_by TEXT NOT NULL,reviewed_at TEXT NOT NULL DEFAULT (datetime('now')),PRIMARY KEY(request_id,chat_id))").run();
+    const p=await env.DB.prepare("SELECT phone FROM users WHERE id=?").bind(current.user_id).first();
+    const unresolved=await env.DB.prepare("SELECT COUNT(*) AS n FROM support_chats c LEFT JOIN account_deletion_support_reviews r ON r.request_id=? AND r.chat_id=c.id WHERE (c.customer_user_id=? OR (?<>'' AND c.customer_user_id IS NULL AND c.customer_phone=?)) AND (r.decision IS NULL OR r.decision='uncertain')").bind(requestId,current.user_id,p?.phone||"",p?.phone||"").first();
+    if(Number(unresolved?.n||0)>0)return json({error:"Review every linked or possible legacy support conversation before completing account closure."},409);
     try{
      await finalizePatientAccountDeletion(env.DB,requestId,current.user_id,user.id,note);
      await env.DB.prepare("UPDATE account_deletion_requests SET status='fulfilled',admin_note='Account access closed. Retained records require separate access-control and retention review.',reviewed_by=?,updated_at=datetime('now'),reviewed_at=COALESCE(reviewed_at,datetime('now')),fulfilled_at=datetime('now') WHERE id=? AND status='processing'").bind(user.id,requestId).run();
