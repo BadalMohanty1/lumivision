@@ -535,7 +535,7 @@ async function handleRequest({request,env}) {
   }
   if(path==="/api/admin/billing/invoices"&&method==="POST"){
    if(!user||user.role!=="admin")return json({error:"Administrator access required."},403);
-   await ensureBilling(env.DB);
+   await ensureBilling(env.DB);await ensureAccountStatus(env.DB);
    const x=await body(request);
    if(!x||typeof x.customer_name!=="string"||x.customer_name.trim().length<2||x.customer_name.length>120||!(x.customer_email===undefined||x.customer_email===""||typeof x.customer_email==="string"&&validEmail(x.customer_email))||typeof (x.customer_phone||"")!=="string"||(x.customer_phone||"").length>30||!Array.isArray(x.items)||x.items.length<1||x.items.length>20||typeof (x.payment_reference||"")!=="string")return json({error:"Enter customer details and at least one valid bill item."},400);
    const items=[];
@@ -546,7 +546,7 @@ async function handleRequest({request,env}) {
    if(!Number.isSafeInteger(total)||total<1)return json({error:"Invoice total must be at least ₹1."},400);
    if(!Number.isInteger(initial)||initial<0||initial>total||!methods.includes(x.payment_method||"cash")||typeof (x.notes||"")!=="string"||(x.notes||"").length>500)return json({error:"Check initial payment, payment method and notes."},400);
    let patient=null;const email=(x.customer_email||"").trim().toLowerCase();
-   if(email){patient=await env.DB.prepare("SELECT id,name,email,phone FROM users WHERE email=? AND role='customer'").bind(email).first();if(!patient)return json({error:"No registered customer account matches this email. Remove the email for a walk-in customer or check it."},404);}
+   if(email){patient=await env.DB.prepare("SELECT id,name,email,phone FROM users WHERE email=? AND role='customer' AND COALESCE(account_status,'active')='active'").bind(email).first();if(!patient)return json({error:"No registered customer account matches this email. Remove the email for a walk-in customer or check it."},404);}
    const invoiceId="LV-"+Date.now().toString(36).toUpperCase()+"-"+id().slice(0,6).toUpperCase(),status=initial===total?"paid":initial>0?"partial":"unpaid";
    await env.DB.prepare("INSERT INTO billing_invoices(id,patient_user_id,customer_name,customer_email,customer_phone,items_json,subtotal,discount_amount,tax_amount,total_amount,paid_amount,payment_status,notes,created_by) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)").bind(invoiceId,patient?.id||null,x.customer_name.trim(),email||null,(x.customer_phone||"").trim()||null,JSON.stringify(items),subtotal,discount,tax,total,initial,status,(x.notes||"").trim()||null,user.id).run();
    if(initial>0)await env.DB.prepare("INSERT INTO billing_payments(id,invoice_id,amount,payment_method,reference,received_by) VALUES(?,?,?,?,?,?)").bind(id(),invoiceId,initial,x.payment_method||"cash",(x.payment_reference||"").slice(0,100)||null,user.id).run();
