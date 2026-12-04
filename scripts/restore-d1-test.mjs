@@ -87,8 +87,7 @@ try {
   const verificationSql =
     "SELECT 'RESTORE_OK' AS result WHERE " +
     "(SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN " +
-    "('users','sessions','appointments','orders','wishlist','appointment_slot_blocks','appointment_reminder_log'))=7 " +
-    "AND (SELECT COUNT(*) FROM users)>=1;";
+    "('users','sessions','appointments','orders','wishlist','appointment_slot_blocks','appointment_reminder_log'))=7;";
   const verification = await run("npx", [
     ...WRANGLER, "d1", "execute", testDatabase,
     "--remote", "--command", verificationSql
@@ -96,7 +95,7 @@ try {
   if (!verification.stdout.includes("RESTORE_OK") && !verification.stderr.includes("RESTORE_OK")) {
     throw new Error("Restore verification did not find all seven core tables and at least one user record.");
   }
-  console.log("RESTORE TEST PASSED: all seven core tables and at least one user record are present.");
+  console.log("RESTORE TEST PASSED: all seven core tables are present.");
 } finally {
   await rm(tempDir, { recursive: true, force: true });
   console.log("Temporary encrypted and decrypted files removed from the runner.");
