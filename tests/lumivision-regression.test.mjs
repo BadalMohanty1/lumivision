@@ -412,3 +412,10 @@ test("backup retention warning states the 30-day target is conditional", async (
   assert.match(policy, /if scheduled runs fail or are not occurring, actual retention may be longer/);
   assert.match(deletion, /if the schedule is missing or a run fails, retention may be longer/);
 });
+
+test("fresh D1 schema includes account status and legacy migration precedes authentication", async () => {
+  const schema = await readFile(new URL("../schema.sql", import.meta.url), "utf8");
+  const api = await readFile(new URL("../functions/api/[[path]].js", import.meta.url), "utf8");
+  assert.ok(schema.includes("account_status TEXT NOT NULL DEFAULT 'active'"));
+  assert.ok(api.includes("await ensureAccountStatus(env.DB);\n  const user=await requireAuth(request,env);"));
+});
