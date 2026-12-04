@@ -343,6 +343,31 @@ async function handleRequest({request,env}) {
    const rows=await env.DB.prepare("SELECT id,status,patient_message,admin_note,created_at,updated_at,reviewed_at,fulfilled_at FROM account_deletion_requests WHERE user_id=? ORDER BY created_at DESC LIMIT 20").bind(user.id).all();
    return json({requests:rows.results||[]});
   }
+  if(path==="/api/admin/account-deletion-request/inventory"&&method==="GET"){
+   if(!user||user.role!=="admin")return json({error:"Administrator access required."},403);
+   const requestId=new URL(request.url).searchParams.get("id")||"";
+   const requestRow=await env.DB.prepare("SELECT id,user_id,status FROM account_deletion_requests WHERE id=?").bind(requestId).first();
+   if(!requestRow)return json({error:"Deletion request not found."},404);
+   await ensurePatientRecords(env.DB);await ensurePhase7(env.DB);await ensurePhase8(env.DB);await ensureBilling(env.DB);await ensureLoyalty(env.DB);
+   const uid=requestRow.user_id;
+   const queries=[
+    ["appointments","SELECT COUNT(*) AS n FROM appointments WHERE user_id=?"],
+    ["orders","SELECT COUNT(*) AS n FROM orders WHERE user_id=?"],
+    ["encrypted_clinical_records","SELECT COUNT(*) AS n FROM patient_records WHERE patient_user_id=?"],
+    ["patient_consents","SELECT COUNT(*) AS n FROM patient_consents WHERE patient_user_id=?"],
+    ["patient_notifications","SELECT COUNT(*) AS n FROM patient_notifications WHERE patient_user_id=?"],
+    ["billing_invoices","SELECT COUNT(*) AS n FROM billing_invoices WHERE patient_user_id=?"],
+    ["loyalty_membership","SELECT COUNT(*) AS n FROM loyalty_memberships WHERE customer_user_id=?"],
+    ["loyalty_transactions","SELECT COUNT(*) AS n FROM loyalty_transactions WHERE customer_user_id=?"],
+    ["audit_entries_as_actor","SELECT COUNT(*) AS n FROM patient_audit_logs WHERE actor_user_id=?"],
+    ["audit_entries_as_target","SELECT COUNT(*) AS n FROM patient_audit_logs WHERE target_user_id=?"]
+   ];
+   const counts={};
+   for(const [key,sql] of queries){const row=await env.DB.prepare(sql).bind(uid).first();counts[key]=Number(row?.n||0)}
+   const patient=await env.DB.prepare("SELECT id,name,email,phone,created_at FROM users WHERE id=? AND role='customer'").bind(uid).first();
+   await logPatientAudit(env.DB,user.id,"account_deletion_inventory_view",uid,"request_id="+requestId);
+   return json({request_id:requestId,status:requestRow.status,patient,counts,warning:"Inventory counts identify linked records; they do not determine which records may legally be erased. Review each category and applicable retention obligations before processing."});
+  }
   if(path==="/api/admin/account-deletion-request"&&method==="PATCH"){
    if(!user||user.role!=="admin")return json({error:"Administrator access required."},403);
    await env.DB.prepare("CREATE TABLE IF NOT EXISTS account_deletion_requests (id TEXT PRIMARY KEY,user_id TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','verification_required','verified','processing','fulfilled','rejected')),patient_message TEXT NOT NULL DEFAULT '',admin_note TEXT NOT NULL DEFAULT '',reviewed_by TEXT,created_at TEXT NOT NULL DEFAULT (datetime('now')),updated_at TEXT NOT NULL DEFAULT (datetime('now')),reviewed_at TEXT,fulfilled_at TEXT)").run();
