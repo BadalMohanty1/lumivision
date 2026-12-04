@@ -277,3 +277,14 @@ test("retained support chats are paginated and excluded from routine access afte
   const routineChatsEnd = api.indexOf('if(path==="/api/admin/backups"', routineChatsStart);
   assert.ok(api.slice(routineChatsStart, routineChatsEnd).includes("COALESCE(u.account_status,'active')='active'"));
 });
+
+test("deletion requests preserve the request-time phone snapshot for legacy support matching", async () => {
+  const api = await readFile(new URL("../functions/api/[[path]].js", import.meta.url), "utf8");
+  assert.match(api, /async function ensureAccountDeletionOriginalPhone/);
+  assert.match(api, /ALTER TABLE account_deletion_requests ADD COLUMN original_phone TEXT/);
+  assert.match(api, /INSERT INTO account_deletion_requests\(id,user_id,patient_message,original_phone\)/);
+  assert.match(api, /SELECT r\.id,r\.user_id,r\.status,r\.original_phone,u\.role FROM account_deletion_requests r JOIN users u/);
+  assert.match(api, /req\.original_phone\|\|""/);
+  assert.match(api, /SELECT original_phone FROM account_deletion_requests WHERE id=\? AND user_id=\?/);
+  assert.match(api, /SELECT r\.id,r\.user_id,r\.status,r\.original_phone FROM account_deletion_requests r WHERE r\.id=\?/);
+});
