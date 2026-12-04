@@ -286,5 +286,6 @@ test("deletion requests preserve the request-time phone snapshot for legacy supp
   assert.match(api, /SELECT r\.id,r\.user_id,r\.status,r\.original_phone,u\.role FROM account_deletion_requests r JOIN users u/);
   assert.match(api, /req\.original_phone\|\|""/);
   assert.match(api, /SELECT original_phone FROM account_deletion_requests WHERE id=\? AND user_id=\?/);
+  assert.match(api, /SET status='fulfilled',fulfillment_token=\\?,original_phone=NULL/);
   assert.match(api, /SELECT r\.id,r\.user_id,r\.status,r\.original_phone FROM account_deletion_requests r WHERE r\.id=\?/);
 });
