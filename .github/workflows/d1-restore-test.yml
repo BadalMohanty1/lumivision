@@ -14,6 +14,8 @@ jobs:
   restore-test:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      TEST_DATABASE_NAME: lumivision-restore-test-${{ github.run_id }}-${{ github.run_attempt }}
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
@@ -30,13 +32,7 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          TEST_DATABASE_NAME="lumivision-restore-test-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
-          echo "TEST_DATABASE_NAME=$TEST_DATABASE_NAME" >> "$GITHUB_ENV"
-          echo "DB_CREATE_ATTEMPTED=true" >> "$GITHUB_ENV"
-          npx --yes wrangler@4 d1 create "$TEST_DATABASE_NAME" --location apac
+        run: npx --yes wrangler@4 d1 create "$TEST_DATABASE_NAME" --location apac
 
       - name: Decrypt latest backup and restore into temporary D1
         env:
@@ -47,7 +43,6 @@ jobs:
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
           R2_BUCKET: lumivision-backups
-          TEST_DATABASE_NAME: ${{ env.TEST_DATABASE_NAME }}
         run: node scripts/restore-d1-test.mjs
 
       - name: Delete temporary restore-test database
@@ -55,15 +50,9 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
-          TEST_DATABASE_NAME: ${{ env.TEST_DATABASE_NAME }}
-          DB_CREATE_ATTEMPTED: ${{ env.DB_CREATE_ATTEMPTED }}
         shell: bash
         run: |
           set -euo pipefail
-          if [[ "${DB_CREATE_ATTEMPTED:-false}" == "true" && "${TEST_DATABASE_NAME:-}" =~ ^lumivision-restore-test-[0-9]+-[0-9]+$ ]]; then
-            npx --yes wrangler@4 d1 delete "$TEST_DATABASE_NAME" --skip-confirmation || {
-              echo "::warning::Could not confirm deletion of $TEST_DATABASE_NAME. Check Cloudflare D1 and delete this temporary test database if it remains."
-            }
-          else
-            echo "No temporary D1 database was created; cleanup not needed."
-          fi
+          npx --yes wrangler@4 d1 delete "$TEST_DATABASE_NAME" --skip-confirmation || {
+            echo "::warning::Could not confirm deletion of $TEST_DATABASE_NAME. Check Cloudflare D1 and delete this temporary test database if it remains."
+          }
