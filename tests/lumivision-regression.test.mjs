@@ -123,7 +123,7 @@ test("routine order and billing views exclude closed customer accounts", async (
   assert.match(api, /COALESCE\(u\.account_status,'active'\)='active' ORDER BY o\.created_at DESC/);
   assert.match(api, /COALESCE\(u\.account_status,'active'\)='active' ORDER BY i\.created_at DESC/);
   assert.match(api, /FROM sessions s JOIN users u ON u\.id=s\.user_id WHERE s\.token_hash=\? AND s\.expires_at>datetime\('now'\) AND COALESCE\(u\.account_status,'active'\)='active'/);
-  assert.match(api, /WHERE id=\? AND user_id=\?\)\.bind\(x\.order_id,user\.id\)/);
+  assert.match(api, /SELECT id,total_amount,notes,user_id FROM orders WHERE id=\? AND user_id=\?/);
 });
 
 test("account closure and request fulfilment are committed in one guarded D1 batch", async () => {
