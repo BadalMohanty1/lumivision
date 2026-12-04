@@ -65,6 +65,30 @@ async function ensurePhase7(DB){
 async function logPatientAudit(DB,actor,action,target,details=""){
  await DB.prepare("INSERT INTO patient_audit_logs(id,actor_user_id,action,target_user_id,details) VALUES(?,?,?,?,?)").bind(id(),actor,action,target||null,String(details).slice(0,300)).run();
 }
+async function finalizePatientAccountDeletion(DB,requestId,userId,adminId,note){
+ // Preserve the stable user ID so retained clinical and financial records remain referentially intact.
+ // Replace authentication identifiers and revoke access; clear direct contact data from operational records.
+ const patient=await DB.prepare("SELECT id,role FROM users WHERE id=?").bind(userId).first();
+ if(!patient||patient.role!=="customer")throw new Error("Patient account is unavailable or is not a customer account.");
+ await ensureAppointmentDetails(DB);await ensurePatientRecords(DB);await ensurePhase7(DB);await ensurePhase8(DB);await ensureBilling(DB);await ensureLoyalty(DB);
+ await DB.prepare("CREATE TABLE IF NOT EXISTS password_resets (id TEXT PRIMARY KEY,user_id TEXT NOT NULL,token_hash TEXT NOT NULL UNIQUE,expires_at TEXT NOT NULL,used_at TEXT,created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)").run();
+ const replacementEmail="closed+"+userId.replace(/[^a-zA-Z0-9_-]/g,"").slice(0,80)+"@deleted.invalid";
+ const randomSalt=id(),randomPassword=id()+id(),replacementHash=await passwordHash(randomPassword,randomSalt);
+ const statements=[
+  DB.prepare("DELETE FROM sessions WHERE user_id=?").bind(userId),
+  DB.prepare("DELETE FROM password_resets WHERE user_id=?").bind(userId),
+  DB.prepare("UPDATE appointments SET patient_name=NULL,patient_phone=NULL,patient_email=NULL,patient_age=NULL,patient_gender=NULL,notes=NULL WHERE user_id=?").bind(userId),
+  DB.prepare("UPDATE orders SET notes=NULL WHERE user_id=?").bind(userId),
+  DB.prepare("UPDATE patient_notifications SET recipient_phone='',error=NULL WHERE patient_user_id=?").bind(userId),
+  DB.prepare("UPDATE patient_consents SET notes=NULL WHERE patient_user_id=?").bind(userId),
+  DB.prepare("UPDATE billing_invoices SET customer_name='Former patient',customer_email=NULL,customer_phone=NULL,notes=NULL WHERE patient_user_id=?").bind(userId),
+  DB.prepare("UPDATE loyalty_memberships SET status='withdrawn',updated_at=datetime('now') WHERE customer_user_id=?").bind(userId),
+  DB.prepare("UPDATE account_deletion_requests SET patient_message='',admin_note=CASE WHEN id=? THEN ? ELSE admin_note END WHERE user_id=?").bind(requestId,"Account access closed; direct contact data cleared from eligible records. Retained records remain restricted.",userId),
+  DB.prepare("UPDATE users SET email=?,name='Closed account',phone=NULL,password_hash=?,password_salt=? WHERE id=? AND role='customer'").bind(replacementEmail,replacementHash,randomSalt,userId)
+ ];
+ await DB.batch(statements);
+ await logPatientAudit(DB,adminId,"account_deletion_data_minimised",userId,"request_id="+requestId+"; direct contact fields cleared; clinical and financial source records retained under restricted access; admin_note="+String(note||"").slice(0,120));
+}
 async function ensureLoyalty(DB){
  await DB.prepare("CREATE TABLE IF NOT EXISTS loyalty_memberships (customer_user_id TEXT PRIMARY KEY REFERENCES users(id),status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active','withdrawn')),enrolled_at TEXT NOT NULL DEFAULT (datetime('now')),updated_at TEXT NOT NULL DEFAULT (datetime('now')))").run();
 
@@ -377,10 +401,18 @@ async function handleRequest({request,env}) {
    if(!current)return json({error:"Deletion request not found."},404);
    const allowed={pending:["verification_required","verified","rejected"],verification_required:["verified","rejected"],verified:["processing","rejected"],processing:["fulfilled","rejected"],fulfilled:[],rejected:[]};
    if(!allowed[current.status]?.includes(status))return json({error:"That status transition is not allowed. Refresh the request list."},409);
-   if(status==="fulfilled"&&x.confirm_retention_review!==true)return json({error:"Confirm that the linked clinical, appointment, order and financial records were reviewed before marking this request fulfilled."},400);
-   await env.DB.prepare("UPDATE account_deletion_requests SET status=?,admin_note=?,reviewed_by=?,updated_at=datetime('now'),reviewed_at=COALESCE(reviewed_at,datetime('now')),fulfilled_at=CASE WHEN ?='fulfilled' THEN datetime('now') ELSE fulfilled_at END WHERE id=?").bind(status,note,user.id,status,requestId).run();
+   if(status==="fulfilled"&&x.confirm_retention_review!==true)return json({error:"Confirm that the linked clinical, appointment, order and financial records were reviewed before processing account closure."},400);
+   if(status==="fulfilled"){
+    try{
+     await finalizePatientAccountDeletion(env.DB,requestId,current.user_id,user.id,note);
+     await env.DB.prepare("UPDATE account_deletion_requests SET status='fulfilled',admin_note=?,reviewed_by=?,updated_at=datetime('now'),reviewed_at=COALESCE(reviewed_at,datetime('now')),fulfilled_at=datetime('now') WHERE id=? AND status='processing'").bind(note,user.id,requestId).run();
+    }catch(e){console.error("Account deletion processing failed",e);return json({error:"Account closure could not be completed. The request remains in processing; review the database and retry only after reconciliation."},500)}
+    await ensurePhase7(env.DB);await logPatientAudit(env.DB,user.id,"account_deletion_fulfilled",current.user_id,"request_id="+requestId+"; login disabled; direct identifiers cleared where supported; retained clinical/financial records remain linked and restricted.");
+    return json({ok:true,status:"fulfilled",message:"Account sign-in has been disabled, sessions revoked and eligible direct contact fields cleared. Clinical and financial records were retained for controlled access; this is not a claim that all historical data has been erased."});
+   }
+   await env.DB.prepare("UPDATE account_deletion_requests SET status=?,admin_note=?,reviewed_by=?,updated_at=datetime('now'),reviewed_at=COALESCE(reviewed_at,datetime('now')) WHERE id=?").bind(status,note,user.id,requestId).run();
    await ensurePhase7(env.DB);await logPatientAudit(env.DB,user.id,"account_deletion_"+status,current.user_id,"request_id="+requestId+"; note="+note.slice(0,220));
-   return json({ok:true,status,message:status==="fulfilled"?"Request marked fulfilled. Ensure the documented deletion/de-identification and retention actions have actually been completed.":"Deletion request review status updated."});
+   return json({ok:true,status,message:"Deletion request review status updated."});
   }
 
   if(path==="/api/support/start"&&method==="POST"){
