@@ -74,6 +74,13 @@ async function ensureSupportTables(DB){
  try{await DB.prepare("ALTER TABLE support_chats ADD COLUMN customer_user_id TEXT").run();}catch(e){if(!String(e?.message||e).toLowerCase().includes("duplicate column"))throw e;}
  await DB.prepare("CREATE TABLE IF NOT EXISTS support_messages (id TEXT PRIMARY KEY, chat_id TEXT NOT NULL, sender_type TEXT NOT NULL CHECK(sender_type IN ('customer','executive')), message TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT (datetime('now')))").run();
 }
+async function ensureAccountDeletionFulfillmentToken(DB){
+ const info=await DB.prepare("PRAGMA table_info(account_deletion_requests)").all();
+ if(!info.results.some(c=>c.name==="fulfillment_token")){
+  try{await DB.prepare("ALTER TABLE account_deletion_requests ADD COLUMN fulfillment_token TEXT").run();}
+  catch(e){if(!String(e?.message||e).toLowerCase().includes("duplicate column"))throw e;}
+ }
+}
 async function finalizePatientAccountDeletion(DB,requestId,userId,adminId,note){
  // Fulfil the request and minimise eligible data in one atomic D1 batch.
  // A failed batch leaves both the account and request in their prior state.
@@ -83,24 +90,26 @@ async function finalizePatientAccountDeletion(DB,requestId,userId,adminId,note){
  await ensureAccountStatus(DB);await ensureAppointmentDetails(DB);await ensurePatientRecords(DB);await ensurePhase7(DB);await ensurePhase8(DB);await ensureBilling(DB);await ensureLoyalty(DB);await ensureSupportTables(DB);
  await DB.prepare("CREATE TABLE IF NOT EXISTS password_resets (id TEXT PRIMARY KEY,user_id TEXT NOT NULL,token_hash TEXT NOT NULL UNIQUE,expires_at TEXT NOT NULL,used_at TEXT,created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)").run();
  await DB.prepare("CREATE TABLE IF NOT EXISTS newsletter_subscribers (email TEXT PRIMARY KEY COLLATE NOCASE, consent_at TEXT NOT NULL DEFAULT (datetime('now')), source TEXT NOT NULL DEFAULT ('website'), status TEXT NOT NULL DEFAULT ('subscribed'))").run();
+ await ensureAccountDeletionFulfillmentToken(DB);
+ const fulfillmentToken=id();
  const replacementEmail="closed+"+userId.replace(/[^a-zA-Z0-9_-]/g,"").slice(0,80)+"@deleted.invalid";
  const randomSalt=id(),randomPassword=id()+id(),replacementHash=await passwordHash(randomPassword,randomSalt);
- const gate="EXISTS(SELECT 1 FROM account_deletion_requests WHERE id=? AND user_id=? AND status='fulfilled')";
+ const gate="EXISTS(SELECT 1 FROM account_deletion_requests WHERE id=? AND user_id=? AND status='fulfilled' AND fulfillment_token=?)";
  const statements=[
-  DB.prepare("UPDATE account_deletion_requests SET status='fulfilled',patient_message='',admin_note='Account access closed. Retained records require separate access-control and retention review.',reviewed_by=?,updated_at=datetime('now'),reviewed_at=COALESCE(reviewed_at,datetime('now')),fulfilled_at=datetime('now') WHERE id=? AND user_id=? AND status='processing' AND EXISTS(SELECT 1 FROM users WHERE id=? AND role='customer' AND COALESCE(account_status,'active')='active')").bind(adminId,requestId,userId,userId),
-  DB.prepare("UPDATE support_chats SET status='closed',updated_at=datetime('now') WHERE (customer_user_id=? OR id IN (SELECT chat_id FROM account_deletion_support_reviews WHERE request_id=? AND decision='belongs_to_patient')) AND "+gate).bind(userId,requestId,requestId,userId),
-  DB.prepare("DELETE FROM sessions WHERE user_id=? AND "+gate).bind(userId,requestId,userId),
+  DB.prepare("UPDATE account_deletion_requests SET status='fulfilled',fulfillment_token=?,patient_message='',admin_note='Account access closed. Retained records require separate access-control and retention review.',reviewed_by=?,updated_at=datetime('now'),reviewed_at=COALESCE(reviewed_at,datetime('now')),fulfilled_at=datetime('now') WHERE id=? AND user_id=? AND status='processing' AND EXISTS(SELECT 1 FROM users WHERE id=? AND role='customer' AND COALESCE(account_status,'active')='active')").bind(fulfillmentToken,adminId,requestId,userId,userId),
+  DB.prepare("UPDATE support_chats SET status='closed',updated_at=datetime('now') WHERE (customer_user_id=? OR id IN (SELECT chat_id FROM account_deletion_support_reviews WHERE request_id=? AND decision='belongs_to_patient')) AND "+gate).bind(userId,requestId,requestId,userId,fulfillmentToken),
+  DB.prepare("DELETE FROM sessions WHERE user_id=? AND "+gate).bind(userId,requestId,userId,fulfillmentToken),
   DB.prepare("DELETE FROM password_resets WHERE user_id=? AND "+gate).bind(userId,requestId,userId),
-  DB.prepare("DELETE FROM newsletter_subscribers WHERE lower(email)=lower(?) AND "+gate).bind(patient.email,requestId,userId),
+  DB.prepare("DELETE FROM newsletter_subscribers WHERE lower(email)=lower(?) AND "+gate).bind(patient.email,requestId,userId,fulfillmentToken),
   DB.prepare("UPDATE appointments SET patient_name=NULL,patient_phone=NULL,patient_email=NULL,patient_age=NULL,patient_gender=NULL,notes=NULL WHERE user_id=? AND "+gate).bind(userId,requestId,userId),
   DB.prepare("UPDATE orders SET notes=NULL WHERE user_id=? AND "+gate).bind(userId,requestId,userId),
   DB.prepare("UPDATE patient_notifications SET recipient_phone='',error=NULL WHERE patient_user_id=? AND "+gate).bind(userId,requestId,userId),
   DB.prepare("UPDATE patient_consents SET notes=NULL WHERE patient_user_id=? AND "+gate).bind(userId,requestId,userId),
   DB.prepare("UPDATE billing_invoices SET customer_name='Former patient',customer_email=NULL,customer_phone=NULL,notes=NULL WHERE patient_user_id=? AND "+gate).bind(userId,requestId,userId),
   DB.prepare("UPDATE loyalty_memberships SET status='withdrawn',updated_at=datetime('now') WHERE customer_user_id=? AND "+gate).bind(userId,requestId,userId),
-  DB.prepare("UPDATE users SET email=?,name='Closed account',phone=NULL,password_hash=?,password_salt=?,account_status='closed' WHERE id=? AND role='customer' AND account_status='active' AND "+gate).bind(replacementEmail,replacementHash,randomSalt,userId,requestId,userId),
-  DB.prepare("INSERT INTO patient_audit_logs(id,actor_user_id,action,target_user_id,details) SELECT ?,?,?,?,? WHERE "+gate).bind(id(),adminId,"account_deletion_data_minimised",userId,"request_id="+requestId+"; direct contact fields cleared where supported; retained source records require separate access-control review.",requestId,userId),
-  DB.prepare("INSERT INTO patient_audit_logs(id,actor_user_id,action,target_user_id,details) SELECT ?,?,?,?,? WHERE "+gate).bind(id(),adminId,"account_deletion_fulfilled",userId,"request_id="+requestId+"; login disabled; eligible direct contact fields cleared; retained records remain linked.",requestId,userId)
+  DB.prepare("UPDATE users SET email=?,name='Closed account',phone=NULL,password_hash=?,password_salt=?,account_status='closed' WHERE id=? AND role='customer' AND account_status='active' AND "+gate).bind(replacementEmail,replacementHash,randomSalt,userId,requestId,userId,fulfillmentToken),
+  DB.prepare("INSERT INTO patient_audit_logs(id,actor_user_id,action,target_user_id,details) SELECT ?,?,?,?,? WHERE "+gate).bind(id(),adminId,"account_deletion_data_minimised",userId,"request_id="+requestId+"; direct contact fields cleared where supported; retained source records require separate access-control review.",requestId,userId,fulfillmentToken),
+  DB.prepare("INSERT INTO patient_audit_logs(id,actor_user_id,action,target_user_id,details) SELECT ?,?,?,?,? WHERE "+gate).bind(id(),adminId,"account_deletion_fulfilled",userId,"request_id="+requestId+"; login disabled; eligible direct contact fields cleared; retained records remain linked.",requestId,userId,fulfillmentToken)
  ];
  const results=await DB.batch(statements);
  if(!Number(results?.[0]?.meta?.changes||0))throw new Error("The deletion request is no longer processing or the account is not active. No closure changes were committed.");
