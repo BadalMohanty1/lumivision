@@ -269,7 +269,7 @@ async function handleRequest({request,env}) {
    const token=getCookie(request,"lv_session");if(token)await env.DB.prepare("DELETE FROM sessions WHERE token_hash=?").bind(await hash(token)).run();
    return new Response(JSON.stringify({ok:true}),{headers:{"content-type":"application/json","cache-control":"no-store","set-cookie": cookie("",0)}});
   }
-  const user=await requireAuth(request,env);
+  // Public, read-only availability: expose times/status only, never patient details.
   if(path==="/api/appointment-slots"&&method==="GET"){
    // Keep availability reads independent from the unique-index migration used by booking writes.
    await ensureAppointmentDetails(env.DB);
@@ -281,6 +281,8 @@ async function handleRequest({request,env}) {
    const slots=clinicSlots().map(time=>{const status=booked.get(time)|| (blocked.has(time)?"blocked":"available");return {time,status,available:status==="available",reason:blocked.get(time)||null}});
    return json({date,timezone:"Asia/Kolkata",slots});
   }
+  const user=await requireAuth(request,env);
+
   if(path==="/api/admin/backups"&&method==="GET"){
    if(!user||user.role!=="admin")return json({error:"Administrator access required."},403);
    if(!env.BACKUPS)return json({error:"Backup storage is not connected. Configure the private BACKUPS R2 binding."},503);
