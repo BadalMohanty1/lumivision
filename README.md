@@ -84,6 +84,12 @@ LUMIVISION uses a scheduled GitHub Actions workflow to export the production D1 
 - Backups contain sensitive account and patient data. Keep the bucket private, restrict token access to the relevant resources, protect the encryption key, and never share decrypted dumps.
 - A separate Cloudflare backup Worker is not required for this free-tier setup. If an older `lumivision-backup-worker` was already created, disable its Cron Trigger after the GitHub Actions backup has completed successfully to avoid overlapping exports.
 
+### Automated isolated restore verification
+
+The repository also includes a manual GitHub Actions workflow named **LUMIVISION isolated D1 restore test**. Run it from **GitHub → Actions** after at least one encrypted backup exists. It automatically selects the newest encrypted object in the private R2 bucket, decrypts it only on the ephemeral GitHub-hosted runner, creates a new D1 database named with the `lumivision-restore-test-` prefix in the APAC location, imports the SQL, and verifies the seven core tables plus at least one user record. It then removes the temporary database in an `always()` cleanup step and deletes the temporary local files.
+
+This workflow does not use the production `D1_DATABASE_ID` and does not write to `lumivision-db`. The temporary restore database contains a short-lived copy of sensitive account and clinic data, so keep repository Actions access restricted. After every run, check Cloudflare D1 for any leftover database beginning `lumivision-restore-test-` in case the cleanup step reports a warning. A passing test confirms the backup can be decrypted and imported into a separate D1 database; it does not authorize a production restore.
+
 ## Phase 20 — customer loyalty and membership
 
 The loyalty module is opt-in. Signed-in customers can join or leave from **My LUMIVISION Rewards**. Only enrolled customers earn points. A linked clinic invoice earns 1 point per ₹100 of invoice total when it becomes fully paid. A unique invoice-ledger constraint prevents duplicate awards if the payment flow is retried.
