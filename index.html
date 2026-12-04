@@ -944,6 +944,11 @@ header .brand .wordmark-lumivision{
 #lv-assistant-panel{background:#fbfaf5!important;border:1px solid #c6a66b!important;color:#173b32!important}
 #lv-assistant-toggle{background:#123b32!important;color:#f8f5eb!important;border-color:#c6a66b!important}
 #lv-assistant-toggle span:first-child{color:#e5c27d!important}
+
+/* Override the site's generic section/card styles on the floating assistant wrapper. */
+section#lv-free-assistant{position:fixed!important;left:12px!important;bottom:82px!important;top:auto!important;right:auto!important;width:auto!important;max-width:none!important;height:auto!important;min-height:0!important;max-height:none!important;margin:0!important;padding:0!important;background:transparent!important;border:0!important;border-radius:0!important;box-shadow:none!important;overflow:visible!important;display:block!important;z-index:1000!important}
+section#lv-free-assistant #lv-assistant-toggle{position:relative!important;display:flex!important;width:auto!important;height:auto!important;min-height:0!important;margin:0!important}
+section#lv-free-assistant #lv-assistant-panel{width:min(340px,calc(100vw - 24px))!important;height:auto!important;min-height:0!important;max-height:75vh!important;margin:0!important;padding:0!important}
 </style>
 <script>
 (function(){var panel=document.getElementById("lv-assistant-panel"),toggle=document.getElementById("lv-assistant-toggle"),close=document.getElementById("lv-assistant-close"),body=document.getElementById("lv-assistant-body");if(!panel||!toggle)return;
