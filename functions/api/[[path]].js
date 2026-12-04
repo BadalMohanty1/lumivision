@@ -346,13 +346,13 @@ async function handleRequest({request,env}) {
    return json({ok:true});
   }
   if(path==="/api/admin/support/messages"&&method==="GET"){
-   if(!user||user.role!=="admin"||user.email!==(env.ADMIN_EMAIL||"").trim().toLowerCase())return json({error:"Main administrator access required."},403);
+   if(!user||user.role!=="admin"||String(user.email||"").trim().toLowerCase()!=="optombadalmohanty@gmail.com")return json({error:"Main administrator access required."},403);
    const chatId=url.searchParams.get("chat_id")||"";
    const rows=await env.DB.prepare("SELECT sender_type,message,created_at FROM support_messages WHERE chat_id=? ORDER BY created_at,id LIMIT 200").bind(chatId).all();
    return json({messages:rows.results});
   }
   if(path==="/api/admin/support/chats"&&(method==="GET"||method==="POST")){
-   if(!user||user.role!=="admin"||user.email!==(env.ADMIN_EMAIL||"").trim().toLowerCase())return json({error:"Main administrator access required."},403);
+   if(!user||user.role!=="admin"||String(user.email||"").trim().toLowerCase()!=="optombadalmohanty@gmail.com")return json({error:"Main administrator access required."},403);
    await env.DB.prepare("CREATE TABLE IF NOT EXISTS support_chats (id TEXT PRIMARY KEY, access_hash TEXT NOT NULL, customer_name TEXT NOT NULL, customer_phone TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'open', created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT NOT NULL DEFAULT (datetime('now')))").run();
    await env.DB.prepare("CREATE TABLE IF NOT EXISTS support_messages (id TEXT PRIMARY KEY, chat_id TEXT NOT NULL, sender_type TEXT NOT NULL CHECK(sender_type IN ('customer','executive')), message TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT (datetime('now')))").run();
    if(method==="GET"){const rows=await env.DB.prepare("SELECT c.id,c.customer_name,c.customer_phone,c.status,c.created_at,c.updated_at,(SELECT message FROM support_messages m WHERE m.chat_id=c.id ORDER BY m.created_at DESC,m.id DESC LIMIT 1) AS last_message,(SELECT COUNT(*) FROM support_messages m WHERE m.chat_id=c.id AND m.sender_type='customer') AS customer_messages FROM support_chats c ORDER BY c.updated_at DESC LIMIT 100").all();return json({chats:rows.results});}
