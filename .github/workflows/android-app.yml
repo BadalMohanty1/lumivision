@@ -1,0 +1,31 @@
+name: Build LUMIVISION Android app
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, feature/android-playstore-app]
+    paths: ['android/**', '.github/workflows/android-app.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.13'
+      - name: Build Android App Bundle
+        working-directory: android
+        run: gradle bundleRelease
+      - name: Upload AAB artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: lumivision-android-aab
+          path: android/app/build/outputs/bundle/release/*.aab
+          if-no-files-found: error
