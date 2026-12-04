@@ -12,7 +12,7 @@ test("restore test uses only a generated isolated D1 database and removes it", a
   assert.match(workflow, /if: always\(\)/);
   assert.match(workflow, /d1 delete/);
   assert.match(script, /scripts\/decrypt-backup\.mjs/);
-  assert.match(script, /d1 execute/);
+  assert.match(script, /"d1", "execute"/);
   assert.match(script, /\.sql\.aes/);
   assert.match(script, /RESTORE_OK/);
   assert.match(script, /appointment_reminder_log/);
