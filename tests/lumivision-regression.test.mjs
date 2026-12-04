@@ -351,7 +351,7 @@ test("privacy policy draft identifies conditional service providers and backup r
   for (const provider of ["Cloudflare", "Resend", "Meta WhatsApp Business Platform", "Razorpay"]) {
     assert.ok(policy.includes(provider), "missing provider disclosure: " + provider);
   }
-  assert.match(policy, /retains snapshots for up to 30 days/);
+  assert.ok(policy.includes("The configured retention target is 30 days."));
   assert.match(policy, /Draft for review/);
 });
 
