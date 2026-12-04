@@ -2,6 +2,7 @@ plugins { id 'com.android.application' }
 
 android {
     namespace 'in.lumivision.app'
+    // Google Play new-app target requirement from 31 August 2026.
     compileSdk 36
 
     defaultConfig {
