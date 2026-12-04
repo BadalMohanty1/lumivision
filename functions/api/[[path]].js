@@ -684,16 +684,20 @@ async function handleRequest({request,env}) {
    if(!user||user.role!=="admin")return json({error:"Administrator access required."},403);
    const targetId=String(url.searchParams.get("user_id")||"").trim();
    const reason=String(url.searchParams.get("reason")||"").trim();
+   const offset=Math.max(0,Math.min(100000,Math.floor(Number(url.searchParams.get("offset")||0)||0))),limit=50;
    if(!targetId||targetId.length>128||reason.length<20||reason.length>500)return json({error:"Provide a patient user ID and a specific access reason of 20–500 characters."},400);
-   await ensureAccountStatus(env.DB);await ensurePatientRecords(env.DB);await ensurePhase7(env.DB);
+   await ensureAccountStatus(env.DB);await ensurePatientRecords(env.DB);await ensurePhase7(env.DB);await ensureAppointmentDetails(env.DB);
    const patient=await env.DB.prepare("SELECT id,account_status FROM users WHERE id=? AND role='customer'").bind(targetId).first();
    if(!patient)return json({error:"Patient account not found."},404);
    if(patient.account_status!=="closed")return json({error:"This controlled route is only for retained records of closed accounts."},409);
-   await ensureAppointmentDetails(env.DB);await ensurePhase7(env.DB);
-   const [rows,appointments,consents]=await Promise.all([
-    env.DB.prepare("SELECT id,record_date,record_type,iv,ciphertext,created_at FROM patient_records WHERE patient_user_id=? ORDER BY record_date DESC,created_at DESC LIMIT 100").bind(patient.id).all(),
-    env.DB.prepare("SELECT id,service,preferred_date,preferred_time,status,created_at FROM appointments WHERE user_id=? ORDER BY created_at DESC LIMIT 200").bind(patient.id).all(),
-    env.DB.prepare("SELECT consent_type,status,recorded_by,updated_at FROM patient_consents WHERE patient_user_id=? ORDER BY consent_type").bind(patient.id).all()
+   await logPatientAudit(env.DB,user.id,"retained_clinical_records_access",patient.id,"reason="+reason+";offset="+offset+";limit="+limit);
+   const [recordCount,appointmentCount,consentCount,rows,appointments,consents]=await Promise.all([
+    env.DB.prepare("SELECT COUNT(*) AS n FROM patient_records WHERE patient_user_id=?").bind(patient.id).first(),
+    env.DB.prepare("SELECT COUNT(*) AS n FROM appointments WHERE user_id=?").bind(patient.id).first(),
+    env.DB.prepare("SELECT COUNT(*) AS n FROM patient_consents WHERE patient_user_id=?").bind(patient.id).first(),
+    env.DB.prepare("SELECT id,record_date,record_type,iv,ciphertext,created_at FROM patient_records WHERE patient_user_id=? ORDER BY record_date DESC,created_at DESC LIMIT ? OFFSET ?").bind(patient.id,limit,offset).all(),
+    env.DB.prepare("SELECT id,service,preferred_date,preferred_time,status,created_at FROM appointments WHERE user_id=? ORDER BY created_at DESC LIMIT ? OFFSET ?").bind(patient.id,limit,offset).all(),
+    env.DB.prepare("SELECT consent_type,status,recorded_by,updated_at FROM patient_consents WHERE patient_user_id=? ORDER BY consent_type LIMIT ? OFFSET ?").bind(patient.id,limit,offset).all()
    ]);
    if(rows.results.length&&!env.PATIENT_RECORDS_KEY)return json({error:"Clinical record encryption key is not configured."},503);
    const records=[];
@@ -701,40 +705,63 @@ async function handleRequest({request,env}) {
     try{records.push({id:row.id,record_date:row.record_date,record_type:row.record_type,created_at:row.created_at,...await decryptPatientRecord(row.iv,row.ciphertext,env.PATIENT_RECORDS_KEY)})}
     catch(e){console.error("Retained clinical record decrypt failed",row.id);return json({error:"A retained clinical record could not be decrypted. Check PATIENT_RECORDS_KEY."},500)}
    }
-   await logPatientAudit(env.DB,user.id,"retained_clinical_records_access",patient.id,"reason="+reason+";record_count="+records.length+";appointment_count="+appointments.results.length+";consent_count="+consents.results.length);
-   return json({records,appointments:appointments.results||[],consents:consents.results||[],access_notice:"Restricted retained clinical, appointment and consent record access was logged. Use only for the documented legal, clinical, or regulatory purpose."});
+   return json({
+    records,appointments:appointments.results||[],consents:consents.results||[],
+    pagination:{
+     records:{total:Number(recordCount?.n||0),offset,limit,has_more:offset+records.length<Number(recordCount?.n||0)},
+     appointments:{total:Number(appointmentCount?.n||0),offset,limit,has_more:offset+(appointments.results||[]).length<Number(appointmentCount?.n||0)},
+     consents:{total:Number(consentCount?.n||0),offset,limit,has_more:offset+(consents.results||[]).length<Number(consentCount?.n||0)}
+    },
+    access_notice:"Restricted retained clinical, appointment and consent record access was logged before records were read. Use only for the documented legal, clinical, or regulatory purpose."
+   });
   }
-  if(path==="/api/admin/retained-financial-records"&&method==="GET"){
+    if(path==="/api/admin/retained-financial-records"&&method==="GET"){
    if(!user||user.role!=="admin")return json({error:"Administrator access required."},403);
    const targetId=String(url.searchParams.get("user_id")||"").trim();
    const reason=String(url.searchParams.get("reason")||"").trim();
+   const offset=Math.max(0,Math.min(100000,Math.floor(Number(url.searchParams.get("offset")||0)||0))),limit=50;
+   const paymentOffset=Math.max(0,Math.min(100000,Math.floor(Number(url.searchParams.get("payment_offset")||0)||0))),paymentLimit=100;
    if(!targetId||targetId.length>128||reason.length<20||reason.length>500)return json({error:"Provide a patient user ID and a specific access reason of 20–500 characters."},400);
    await ensureAccountStatus(env.DB);await ensureBilling(env.DB);await ensurePhase7(env.DB);
    const patient=await env.DB.prepare("SELECT id,account_status FROM users WHERE id=? AND role='customer'").bind(targetId).first();
    if(!patient)return json({error:"Patient account not found."},404);
    if(patient.account_status!=="closed")return json({error:"This controlled route is only for retained financial records of closed accounts."},409);
-   const invoices=await env.DB.prepare("SELECT id,customer_name,customer_email,customer_phone,items_json,subtotal,discount_amount,tax_amount,total_amount,paid_amount,payment_status,notes,created_by,created_at,updated_at FROM billing_invoices WHERE patient_user_id=? ORDER BY created_at DESC LIMIT 200").bind(patient.id).all();
+   await logPatientAudit(env.DB,user.id,"retained_financial_records_access",patient.id,"reason="+reason+";offset="+offset+";limit="+limit+";payment_offset="+paymentOffset);
+   const [count,invoices]=await Promise.all([
+    env.DB.prepare("SELECT COUNT(*) AS n FROM billing_invoices WHERE patient_user_id=?").bind(patient.id).first(),
+    env.DB.prepare("SELECT id,items_json,subtotal,discount_amount,tax_amount,total_amount,paid_amount,payment_status,created_at,updated_at FROM billing_invoices WHERE patient_user_id=? ORDER BY created_at DESC LIMIT ? OFFSET ?").bind(patient.id,limit,offset).all()
+   ]);
    const records=[];
    for(const invoice of invoices.results||[]){
-    const payments=await env.DB.prepare("SELECT id,amount,payment_method,reference,received_by,created_at FROM billing_payments WHERE invoice_id=? ORDER BY created_at ASC").bind(invoice.id).all();
-    records.push({...invoice,payments:payments.results||[]});
+    const [paymentCount,payments]=await Promise.all([
+     env.DB.prepare("SELECT COUNT(*) AS n FROM billing_payments WHERE invoice_id=?").bind(invoice.id).first(),
+     env.DB.prepare("SELECT id,amount,payment_method,substr(reference,-4) AS reference_last4,received_by,created_at FROM billing_payments WHERE invoice_id=? ORDER BY created_at ASC LIMIT ? OFFSET ?").bind(invoice.id,paymentLimit,paymentOffset).all()
+    ]);
+    let items=[];try{const parsed=JSON.parse(invoice.items_json||"[]");if(Array.isArray(parsed))items=parsed.filter(x=>x&&typeof x.name==="string").map(x=>({name:x.name.slice(0,120),quantity:Number.isInteger(x.quantity)?x.quantity:null,unit_price:Number.isInteger(x.unit_price)?x.unit_price:null,line_total:Number.isInteger(x.line_total)?x.line_total:null}));}catch{}
+    records.push({...invoice,items,items_json:undefined,payments:payments.results||[],payments_pagination:{total:Number(paymentCount?.n||0),offset:paymentOffset,limit:paymentLimit,has_more:paymentOffset+(payments.results||[]).length<Number(paymentCount?.n||0)}});
    }
-   await logPatientAudit(env.DB,user.id,"retained_financial_records_access",patient.id,"reason="+reason+";invoice_count="+records.length);
-   return json({invoices:records,access_notice:"Restricted retained-financial-record access was logged. Payment gateway secrets and credentials are not included."});
+   return json({invoices:records,pagination:{total:Number(count?.n||0),offset,limit,has_more:offset+records.length<Number(count?.n||0)},access_notice:"Restricted retained-financial-record access was logged before records were read. Customer contact details, invoice notes and full payment references are excluded."});
   }
-  if(path==="/api/admin/retained-orders"&&method==="GET"){
+    if(path==="/api/admin/retained-orders"&&method==="GET"){
    if(!user||user.role!=="admin")return json({error:"Administrator access required."},403);
    const targetId=String(url.searchParams.get("user_id")||"").trim();
    const reason=String(url.searchParams.get("reason")||"").trim();
+   const offset=Math.max(0,Math.min(100000,Math.floor(Number(url.searchParams.get("offset")||0)||0))),limit=50;
    if(!targetId||targetId.length>128||reason.length<20||reason.length>500)return json({error:"Provide a patient user ID and a specific access reason of 20–500 characters."},400);
    await ensureAccountStatus(env.DB);await ensurePhase7(env.DB);
    const patient=await env.DB.prepare("SELECT id,account_status FROM users WHERE id=? AND role='customer'").bind(targetId).first();
    if(!patient)return json({error:"Patient account not found."},404);
    if(patient.account_status!=="closed")return json({error:"This controlled route is only for retained orders of closed accounts."},409);
-   const rows=await env.DB.prepare("SELECT id,items_json,total_amount,status,created_at FROM orders WHERE user_id=? ORDER BY created_at DESC LIMIT 200").bind(patient.id).all();
-   const orders=(rows.results||[]).map(row=>{let items=[];try{items=JSON.parse(row.items_json||"[]")}catch{}return {id:row.id,items,total_amount:row.total_amount,status:row.status,created_at:row.created_at}});
-   await logPatientAudit(env.DB,user.id,"retained_orders_access",patient.id,"reason="+reason+";order_count="+orders.length);
-   return json({orders,access_notice:"Restricted retained-order access was logged. Payment gateway identifiers and order-note payloads are not included."});
+   await logPatientAudit(env.DB,user.id,"retained_orders_access",patient.id,"reason="+reason+";offset="+offset+";limit="+limit);
+   const [count,rows]=await Promise.all([
+    env.DB.prepare("SELECT COUNT(*) AS n FROM orders WHERE user_id=?").bind(patient.id).first(),
+    env.DB.prepare("SELECT id,items_json,total_amount,status,created_at FROM orders WHERE user_id=? ORDER BY created_at DESC LIMIT ? OFFSET ?").bind(patient.id,limit,offset).all()
+   ]);
+   const orders=(rows.results||[]).map(row=>{
+    let items=[];try{const parsed=JSON.parse(row.items_json||"[]");if(Array.isArray(parsed))items=parsed.filter(x=>x&&Number.isInteger(x.id)&&typeof x.name==="string").map(x=>({id:x.id,name:x.name.slice(0,120),price:Number.isInteger(x.price)?x.price:null,category:typeof x.category==="string"?x.category.slice(0,80):null,shape:typeof x.shape==="string"?x.shape.slice(0,80):null,material:typeof x.material==="string"?x.material.slice(0,80):null}));}catch{}
+    return {id:row.id,items,total_amount:row.total_amount,status:row.status,created_at:row.created_at};
+   });
+   return json({orders,pagination:{total:Number(count?.n||0),offset,limit,has_more:offset+orders.length<Number(count?.n||0)},access_notice:"Restricted retained-order access was logged before records were read. Order-note payloads and payment references are excluded."});
   }
   if(path==="/api/admin/retained-support-chats"&&method==="GET"){
    if(!user||user.role!=="admin")return json({error:"Administrator access required."},403);
