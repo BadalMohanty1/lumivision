@@ -154,3 +154,10 @@ test("privacy routes initialize their audit-log schema before recording access",
     assert.ok(api.slice(start, start + 1100).includes("ensurePhase7(env.DB)"), "audit schema not initialized in " + route);
   }
 });
+
+test("deletion inventory counts account-linked and legacy phone-matched support data", async () => {
+  const api = await readFile(new URL("../functions/api/[[path]].js", import.meta.url), "utf8");
+  assert.match(api, /FROM support_chats WHERE customer_user_id=\? OR \(customer_user_id IS NULL AND \?<>'' AND customer_phone=\?\)/);
+  assert.match(api, /FROM support_messages m JOIN support_chats c ON c\.id=m\.chat_id WHERE c\.customer_user_id=\? OR \(c\.customer_user_id IS NULL AND \?<>'' AND c\.customer_phone=\?\)/);
+  assert.match(api, /key\.startsWith\("support_"\)[\s\S]*bind\(uid,requestRow\.original_phone\|\|""/);
+});
