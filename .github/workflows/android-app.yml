@@ -59,3 +59,5 @@ jobs:
           name: lumivision-android-aab
           path: android/app/build/outputs/bundle/release/*.aab
           if-no-files-found: error
+
+# Rebuild after configuring Play upload signing secrets
