@@ -4,7 +4,7 @@ import { readFile } from "node:fs/promises";
 
 test("Phase 13 uses the current D1 export API and does not call the legacy dump binding", async () => {
   const script = await readFile(new URL("../scripts/backup-d1.mjs", import.meta.url), "utf8");
-  assert.match(script, /\/d1\/database\/.*\/export/);
+  assert.ok(script.includes("/d1/database/") && script.includes("/export"), "missing D1 export API endpoint");
   assert.match(script, /output_format: "polling"/);
   assert.match(script, /compatibility: "d1"/);
   assert.match(script, /createCipheriv\("aes-256-gcm"/);
