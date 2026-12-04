@@ -844,7 +844,7 @@ header .brand .wordmark-lumivision{
 <label class="booking-field" style="grid-column:1/-1">Reason for visit / additional information<textarea id="message" maxlength="1000" placeholder="Briefly describe your vision concern (optional)"></textarea></label>
 <label class="booking-consent" style="grid-column:1/-1"><input id="booking-consent" type="checkbox" required> I agree that LUMIVISION may contact me about this appointment request. I understand the preferred slot is subject to clinic confirmation.</label>
 <button class="btn" type="submit">Submit appointment request</button>
-</form><p id="booking-message" class="small" role="status" aria-live="polite">Sign in or create an account to submit and track your appointment request. Your appointment is not confirmed until LUMIVISION approves it.</p></div></section>
+</form><p id="booking-message" class="small" role="status" aria-live="polite">Sign in or create an account to submit and track your appointment request. Your appointment is not confirmed until LUMIVISION approves it.</p><div id="appointment-success" hidden role="dialog" aria-modal="true" aria-labelledby="appointment-success-title" style="position:fixed;inset:0;z-index:10000;background:#000b;display:none;align-items:center;justify-content:center;padding:20px"><div style="width:min(460px,100%);background:#111b15;border:1px solid #c6a66b;padding:26px;color:#f4f0e6;box-shadow:0 20px 70px #0009"><div style="color:#c6a66b;font-size:12px;letter-spacing:.16em">LUMIVISION</div><h3 id="appointment-success-title" style="font:28px Georgia,serif;margin:10px 0">Appointment request received</h3><p id="appointment-success-detail" style="font-size:14px;line-height:1.7;color:#d0d1c7"></p><p style="font-size:12px;color:#c6a66b">Your appointment is requested, not yet confirmed. The clinic will review your preferred slot and contact you.</p><button type="button" id="appointment-success-close" class="btn">CONTINUE</button></div></div></div></section>
 <section id="contact"><div class="wrap"><div class="head"><div class="eyebrow">Visit or contact us</div><h2>We’re here to help</h2></div><div class="contact"><strong>LUMIVISION — Kakatpur Branch</strong><br>Akhuria, Raisa, Kakatpur, Patapur, Kakatpur, Odisha 752108, India<br>Appointments / WhatsApp: <a href="https://wa.me/919348528182">+91 93485 28182</a><p><a class="btn" href="https://maps.app.goo.gl/gaTfNbSsQ2j9UfkJ9?g_st=ac" target="_blank" rel="noopener">Get directions on Google Maps</a></p><p style="color:#b8b6aa;font-size:13px">Please contact us on WhatsApp to confirm current opening hours and appointment availability.</p></div></div></section></main>
 <footer><div class="wrap"><div class="foot"><span>© <span id="year"></span> LUMIVISION Eye & Vision Care</span><span>Optometry • Vision care • Optical services</span></div><div class="policy-links" style="display:flex;gap:18px;flex-wrap:wrap;margin-top:18px;font-size:12px"><a href="#privacy-policy">Privacy</a><a href="#terms-policy">Terms</a><a href="#shipping-policy">Shipping</a><a href="#returns-policy">Returns & refunds</a></div><div class="policy-panels" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;margin-top:16px"><details id="privacy-policy"><summary>Privacy policy</summary><p>We collect information you submit, such as your name, email address, phone number, appointment requests, delivery details and order information, to operate your account and fulfil requests. Do not submit sensitive medical information through this website. Online payment processing, when enabled, is handled by the payment provider. Contact us to request help with your account or personal information.</p></details><details id="terms-policy"><summary>Website terms</summary><p>Product images, catalogue entries and prices may be illustrative until confirmed by LUMIVISION. An order request is not accepted until stock, final price, delivery details and order acceptance are confirmed. Website information is general and does not replace an in-person professional eye examination or emergency care. Services remain within the scope of optometry.</p></details><details id="shipping-policy"><summary>Shipping & delivery</summary><p>Delivery availability, charges and estimated timelines depend on the delivery location and product. Please confirm these details with LUMIVISION before payment or dispatch. Collection arrangements can also be confirmed through WhatsApp.</p></details><details id="returns-policy"><summary>Returns, exchanges & refunds</summary><p>Return, exchange and refund eligibility depends on the product and order status. Please contact LUMIVISION before placing an order to confirm the applicable terms, including any exclusions for customised or prescription lenses. If an item arrives damaged or incorrect, contact us promptly with the order details and photographs.</p></details></div><p style="color:#9eb5ad;font-size:12px;margin-top:18px">This website provides general information and is not a substitute for a professional eye examination or emergency medical care. For urgent eye symptoms, seek prompt in-person medical attention.</p></div></footer>
 <div class="contact-float" aria-label="Quick contact options">
@@ -909,9 +909,10 @@ document.getElementById('booking').addEventListener('submit',async function(e){
  if(!lvUser){showAccount();$('account-message').textContent='Please sign in or create an account before requesting an appointment.';status.textContent='Sign in first, then submit your appointment request.';return}
  const payload={service:$('service').value,patient_name:$('name').value.trim(),patient_phone:$('phone').value.trim(),patient_email:$('booking-email').value.trim(),patient_age:Number($('age').value),patient_gender:$('gender').value,preferred_date:$('date').value,preferred_time:$('time').value,notes:$('message').value.trim(),consent:$('booking-consent').checked};
  const btn=this.querySelector('button[type="submit"]');btn.disabled=true;status.textContent='Submitting your appointment request…';
- try{const result=await lvApi('appointments',{method:'POST',body:JSON.stringify(payload)});status.textContent='Your appointment request '+result.id+' has been received. Status: Requested. The clinic will contact you after reviewing your preferred date and time.';this.reset();$('name').value=lvUser.name||'';$('phone').value=lvUser.phone||'';$('booking-email').value=lvUser.email||'';$('gender').value='Prefer not to say';appointmentDate.min=new Date().toLocaleDateString('en-CA',{timeZone:'Asia/Kolkata'});$('time').innerHTML='<option value="">Choose a date first</option>';$('time').disabled=true;await loadDashboard()}
+ try{const result=await lvApi('appointments',{method:'POST',body:JSON.stringify(payload)});status.textContent='Your appointment request '+result.id+' has been received. Status: Requested. The clinic will contact you after reviewing your preferred date and time.';const successLayer=$('appointment-success');$('appointment-success-detail').textContent='Reference: '+result.id+' · '+payload.service+' · '+payload.preferred_date+' at '+payload.preferred_time;successLayer.hidden=false;successLayer.style.display='flex';$('appointment-success-close').focus();this.reset();$('name').value=lvUser.name||'';$('phone').value=lvUser.phone||'';$('booking-email').value=lvUser.email||'';$('gender').value='Prefer not to say';appointmentDate.min=new Date().toLocaleDateString('en-CA',{timeZone:'Asia/Kolkata'});$('time').innerHTML='<option value="">Choose a date first</option>';$('time').disabled=true;await loadDashboard()}
  catch(err){status.textContent=err.message}finally{btn.disabled=false}
 });
+$('appointment-success-close').addEventListener('click',()=>{$('appointment-success').hidden=true;$('appointment-success').style.display='none'});$('appointment-success').addEventListener('click',e=>{if(e.target===$('appointment-success')){$('appointment-success').hidden=true;$('appointment-success').style.display='none'}});
 function prefillAppointmentContact(){if(!lvUser)return;$('name').value=lvUser.name||'';$('phone').value=lvUser.phone||'';$('booking-email').value=lvUser.email||''}
 prefillAppointmentContact();</script>
 <!-- LUMIVISION luxury storefront release: 2026-12-03 -->
@@ -1280,39 +1281,7 @@ $('reset-password-form').addEventListener('submit',async e=>{e.preventDefault();
 $('account-logout').addEventListener('click',async()=>{try{await lvApi('logout',{method:'POST',body:'{}'})}catch{}lvUser=null;lvWish=[];syncAdminAccess();$('account-dashboard').hidden=true;$('account-auth').hidden=false;$('account-open').textContent='SIGN IN';setAccountTab('login')});
 const oldSendCart=$('send-cart').onclick;
 $('send-cart').addEventListener('click',async()=>{if(lvUser&&bag.length){try{await lvApi('orders',{method:'POST',body:JSON.stringify({items:bag.map(p=>({id:p.id}))})})}catch(e){alert('Your WhatsApp enquiry can still be sent. Account order history: '+e.message)}}});
-let appointmentSlotRequest=0;
-async function loadPreferredAppointmentTimes(){
- const date=$('date').value,select=$('time'),request=++appointmentSlotRequest;
- select.disabled=true;
- select.innerHTML='<option value="">Loading available times…</option>';
- if(!date){select.innerHTML='<option value="">Choose a date first</option>';return}
- const today=new Date();today.setHours(0,0,0,0);
- const chosen=new Date(date+'T00:00:00');
- if(Number.isNaN(chosen.getTime())||chosen<today){select.innerHTML='<option value="">Choose today or a future date</option>';return}
- try{
-  const result=await lvApi('appointment-slots?date='+encodeURIComponent(date),{cache:'no-store'});
-  if(request!==appointmentSlotRequest)return;
-  const slots=Array.isArray(result.slots)?result.slots:[];
-  const available=slots.filter(slot=>slot&&slot.available===true);
-  if(!available.length){
-   select.innerHTML='<option value="">No available times — choose another date</option>';
-   $('booking-message').textContent='No appointment times are currently available for this date. Please choose another date or contact the clinic.';
-   return;
-  }
-  select.innerHTML='<option value="">Select a preferred time</option>'+available.map(slot=>'<option value="'+esc(slot.time)+'">'+esc(slot.label||slot.time)+'</option>').join('');
-  $('booking-message').textContent='Available appointment times loaded. Your preferred slot is subject to clinic confirmation.';
- }catch(error){
-  if(request!==appointmentSlotRequest)return;
-  select.innerHTML='<option value="">Times unavailable — try again</option>';
-  $('booking-message').textContent='Could not load appointment times: '+error.message+' Please try another date or contact the clinic.';
- }finally{
-  if(request===appointmentSlotRequest)select.disabled=false;
- }
-}
-$('date').addEventListener('input',loadPreferredAppointmentTimes);
-$('date').addEventListener('change',loadPreferredAppointmentTimes);
-if($('date').value)loadPreferredAppointmentTimes();
-const oldBooking=$('booking').addEventListener('submit',async function(){if(lvUser){try{await lvApi('appointments',{method:'POST',body:JSON.stringify({service:$('service').value||'General appointment',preferred_date:$('date').value,notes:$('message').value})})}catch(e){console.warn('Appointment was sent to WhatsApp; database copy failed:',e.message)}}});
+/* Removed obsolete duplicate appointment listeners. The primary booking handler above is authoritative. */
 const resetToken=new URLSearchParams(location.search).get('reset_token');if(resetToken){showAccount();$('reset-password-form').hidden=false;$('account-title').textContent='Reset your password';$('account-message').textContent='Choose a new password for your account.'}loadSession();loadPublicProducts();
 </script>
 </body></html>
