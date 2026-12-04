@@ -99,6 +99,7 @@ async function finalizePatientAccountDeletion(DB,requestId,userId,adminId,note){
  await ensureAppointmentDetails(DB);await ensurePatientRecords(DB);await ensurePhase7(DB);await ensurePhase8(DB);await ensureAppointmentReminderLog(DB);await ensureBilling(DB);await ensureLoyalty(DB);await ensureSupportTables(DB);await ensureSecurity(DB);
  await DB.prepare("CREATE TABLE IF NOT EXISTS password_resets (id TEXT PRIMARY KEY,user_id TEXT NOT NULL,token_hash TEXT NOT NULL UNIQUE,expires_at TEXT NOT NULL,used_at TEXT,created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)").run();
  await DB.prepare("CREATE TABLE IF NOT EXISTS newsletter_subscribers (email TEXT PRIMARY KEY COLLATE NOCASE, consent_at TEXT NOT NULL DEFAULT (datetime('now')), source TEXT NOT NULL DEFAULT ('website'), status TEXT NOT NULL DEFAULT ('subscribed'))").run();
+ await DB.prepare("CREATE TABLE IF NOT EXISTS appointment_reminder_log (id TEXT PRIMARY KEY,appointment_id TEXT NOT NULL,reminder_type TEXT NOT NULL,status TEXT NOT NULL,attempts INTEGER NOT NULL DEFAULT 0,provider_message_id TEXT,last_error TEXT,updated_at TEXT NOT NULL DEFAULT (datetime('now')),sent_at TEXT,UNIQUE(appointment_id,reminder_type))").run();
  await ensureAccountDeletionFulfillmentToken(DB);
  const fulfillmentToken=id();
  const replacementEmail="closed+"+userId.replace(/[^a-zA-Z0-9_-]/g,"").slice(0,80)+"@deleted.invalid";
@@ -111,6 +112,7 @@ async function finalizePatientAccountDeletion(DB,requestId,userId,adminId,note){
  const statements=[
   DB.prepare("UPDATE account_deletion_requests SET status='fulfilled',fulfillment_token=?,original_phone=NULL,patient_message='',admin_note='Account access closed. Retained records require separate access-control and retention review.',reviewed_by=?,updated_at=datetime('now'),reviewed_at=COALESCE(reviewed_at,datetime('now')),fulfilled_at=datetime('now') WHERE id=? AND user_id=? AND status='processing' AND EXISTS(SELECT 1 FROM users WHERE id=? AND role='customer' AND COALESCE(account_status,'active')='active')").bind(fulfillmentToken,adminId,requestId,userId,userId),
   DB.prepare("UPDATE support_chats SET status='closed',customer_user_id=?,customer_name='Former patient',customer_phone='',updated_at=datetime('now') WHERE (customer_user_id=? OR id IN (SELECT chat_id FROM account_deletion_support_reviews WHERE request_id=? AND decision='belongs_to_patient')) AND "+gate).bind(userId,userId,requestId,requestId,userId,fulfillmentToken),
+  DB.prepare("UPDATE appointment_reminder_log SET status='cancelled',last_error='Account closed; reminder not sent',updated_at=datetime('now') WHERE appointment_id IN (SELECT id FROM appointments WHERE user_id=?) AND status IN ('processing','failed') AND "+gate).bind(userId,requestId,userId,fulfillmentToken),
   DB.prepare("DELETE FROM sessions WHERE user_id=? AND "+gate).bind(userId,requestId,userId,fulfillmentToken),
   DB.prepare("DELETE FROM password_resets WHERE user_id=? AND "+gate).bind(userId,requestId,userId,fulfillmentToken),
   DB.prepare("DELETE FROM wishlist WHERE user_id=? AND "+gate).bind(userId,requestId,userId,fulfillmentToken),
