@@ -134,12 +134,16 @@ async function sendAppointmentWhatsApp(DB,env,ap,actorId,type="appointment_confi
  return {status,error,provider_message_id:providerId};
 }
 async function sendAppointmentEmail(env,ap,event="confirmation"){
- if(!env.RESEND_API_KEY||!env.RESEND_FROM_EMAIL)return {status:"skipped"};
  const to=event==="new_request"?env.ADMIN_EMAIL:(ap.patient_email||ap.email);
- if(!validEmail(to))return {status:"skipped"};
+ if(!env.RESEND_API_KEY||!env.RESEND_FROM_EMAIL)return {status:"skipped",reason:"Resend email provider is not configured in Cloudflare."};
+ if(!validEmail(to))return {status:"skipped",reason:event==="new_request"?"Admin notification email is missing or invalid.":"Patient email address is missing or invalid."};
  const subject=event==="new_request"?"New LUMIVISION appointment request":"LUMIVISION appointment "+(event==="cancelled"?"cancelled":event==="rescheduled"?"updated":"confirmed");
  const text=event==="new_request"?"A new appointment request has been received.\nPatient: "+(ap.patient_name||ap.name||"")+"\nPhone: "+(ap.patient_phone||ap.phone||"")+"\nService: "+ap.service+"\nPreferred date: "+ap.preferred_date+"\nPreferred time: "+ap.preferred_time+"\nStatus: "+ap.status:"Hello "+(ap.patient_name||ap.name||"")+",\n\nYour LUMIVISION appointment is "+(event==="cancelled"?"cancelled":event==="rescheduled"?"updated":"confirmed")+".\nService: "+ap.service+"\nDate: "+ap.preferred_date+"\nTime: "+(ap.preferred_time||"To be discussed")+"\nReference: "+ap.id+"\n\nPlease contact the clinic if you need assistance.";
- try{const r=await fetch("https://api.resend.com/emails",{method:"POST",headers:{Authorization:"Bearer "+env.RESEND_API_KEY,"Content-Type":"application/json"},body:JSON.stringify({from:env.RESEND_FROM_EMAIL,to:[to],subject,text})});return {status:r.ok?"sent":"failed"}}catch{return {status:"failed"}}
+ try{
+  const r=await fetch("https://api.resend.com/emails",{method:"POST",headers:{Authorization:"Bearer "+env.RESEND_API_KEY,"Content-Type":"application/json"},body:JSON.stringify({from:env.RESEND_FROM_EMAIL,to:[to],subject,text})});
+  const data=await r.json().catch(()=>({}));
+  return r.ok?{status:"sent",reason:"Email accepted by Resend for delivery."}:{status:"failed",reason:String(data.message||data.error||"Resend rejected the email request.").slice(0,220)};
+ }catch(e){return {status:"failed",reason:"Email provider request failed: "+String(e?.message||"network error").slice(0,160)}}
 }
 async function ensureProducts(DB){
  await DB.prepare("CREATE TABLE IF NOT EXISTS products (id INTEGER PRIMARY KEY AUTOINCREMENT,name TEXT NOT NULL,category TEXT NOT NULL,shape TEXT NOT NULL,material TEXT NOT NULL DEFAULT '',price INTEGER NOT NULL CHECK(price>=0),tag TEXT NOT NULL DEFAULT 'New',style TEXT NOT NULL DEFAULT 'rect',stock INTEGER NOT NULL DEFAULT 0 CHECK(stock>=0),active INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0,1)),created_at TEXT NOT NULL DEFAULT (datetime('now')),updated_at TEXT NOT NULL DEFAULT (datetime('now')))").run();
@@ -794,7 +798,7 @@ async function handleRequest({request,env}) {
    let email={status:"skipped"},whatsapp={status:"skipped"};
    if(x.status==="confirmed"){email=await sendAppointmentEmail(env,updated,"confirmation");whatsapp=await sendAppointmentWhatsApp(env.DB,env,updated,user.id)}
    if(x.status==="cancelled")email=await sendAppointmentEmail(env,updated,"cancelled");
-   return json({ok:true,email_notification:email.status,whatsapp_notification:whatsapp.status});
+   return json({ok:true,email_notification:email.status,email_detail:email.reason||null,whatsapp_notification:whatsapp.status,whatsapp_detail:whatsapp.reason||whatsapp.error||null});
   }
   if(path==="/api/admin/appointment-reschedule"&&method==="PATCH"){
    if(!user||user.role!=="admin")return json({error:"Administrator access required."},403);
