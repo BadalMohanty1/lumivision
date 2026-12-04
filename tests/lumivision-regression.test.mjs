@@ -181,7 +181,7 @@ test("closed-account support chats are removed from routine support access", asy
   const finalizer = api.slice(start, end);
   assert.match(finalizer, /SET status='closed',customer_user_id=\?,customer_name='Former patient',customer_phone=''/);
   assert.match(api, /if\(!chat\|\|chat\.account_status!==\"active\"\)return json\(\{error:\"Support conversation not found\.\"\},404\)/);
-  assert.match(api, /COALESCE\(u\.account_status,'active'\)='active'\) ORDER BY c\.updated_at DESC/);
+  assert.match(api, /COALESCE\(u\.account_status,'active'\)='active' ORDER BY c\.updated_at DESC/);
 });
 
 test("retained support conversations have a separate audited closed-account route", async () => {
