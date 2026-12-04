@@ -331,3 +331,26 @@ test("missing email uses a non-shared sentinel for security-event cleanup", asyn
   assert.match(api, /missing-email:\\+userId/);
   assert.match(api, /missing-email:\\+uid/);
 });
+
+test("scheduled appointment reminders exclude closed accounts and recheck before sending", async () => {
+  const worker = await readFile(new URL("../appointment-reminder-worker.js", import.meta.url), "utf8");
+  assert.ok(worker.includes("ALTER TABLE users ADD COLUMN account_status TEXT NOT NULL DEFAULT 'active'"));
+  assert.ok(worker.includes("COALESCE(u.account_status,'active')='active'"));
+  assert.ok(worker.includes("SELECT 1 AS active FROM users WHERE id=? AND COALESCE(account_status,'active')='active'"));
+  assert.ok(worker.includes("status='cancelled'"));
+  const api = await readFile(new URL("../functions/api/[[path]].js", import.meta.url), "utf8");
+  const start = api.indexOf("async function finalizePatientAccountDeletion");
+  const end = api.indexOf("async function ensureLoyalty", start);
+  const finalizer = api.slice(start, end);
+  assert.ok(finalizer.includes("CREATE TABLE IF NOT EXISTS appointment_reminder_log"));
+  assert.ok(finalizer.includes("UPDATE appointment_reminder_log SET status='cancelled'"));
+});
+
+test("privacy policy draft identifies conditional service providers and backup retention", async () => {
+  const policy = await readFile(new URL("../privacy-policy.html", import.meta.url), "utf8");
+  for (const provider of ["Cloudflare", "Resend", "Meta WhatsApp Business Platform", "Razorpay"]) {
+    assert.ok(policy.includes(provider), "missing provider disclosure: " + provider);
+  }
+  assert.match(policy, /retains snapshots for up to 30 days/);
+  assert.match(policy, /Draft for review/);
+});
