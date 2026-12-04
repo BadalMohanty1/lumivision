@@ -287,7 +287,7 @@ test("deletion requests preserve the request-time phone snapshot for legacy supp
   assert.match(api, /req\.original_phone\|\|""/);
   assert.match(api, /SELECT original_phone FROM account_deletion_requests WHERE id=\? AND user_id=\?/);
   assert.ok(api.includes("SET status='fulfilled',fulfillment_token=?,original_phone=NULL"));
-  assert.match(api, /SELECT r\.id,r\.user_id,r\.status,r\.original_phone FROM account_deletion_requests r WHERE r\.id=\?/);
+  assert.match(api, /SELECT r\.id,r\.user_id,r\.status,r\.original_phone,u\.email AS original_email FROM account_deletion_requests r LEFT JOIN users u ON u\.id=r\.user_id WHERE r\.id=\?/);
 });
 
 test("deletion removes wishlists and direct security-event subject hashes", async () => {
@@ -322,4 +322,10 @@ test("retained financial access includes the closed account loyalty ledger", asy
   assert.match(block, /FROM loyalty_transactions WHERE customer_user_id=\?/);
   assert.match(block, /loyalty:\{membership:membership\|\|null,transactions:loyaltyRows\.results/);
   assert.doesNotMatch(block, /SELECT[^"]*description|SELECT[^"]*created_by/);
+});
+
+test("missing email uses a non-shared sentinel for security-event cleanup", async () => {
+  const api = await readFile(new URL("../functions/api/[[path]].js", import.meta.url), "utf8");
+  assert.match(api, /missing-email:\\+userId/);
+  assert.match(api, /missing-email:\\+uid/);
 });
