@@ -79,12 +79,13 @@ async function finalizePatientAccountDeletion(DB,requestId,userId,adminId,note){
  // Replace authentication identifiers and revoke access; clear direct contact data from operational records.
  const patient=await DB.prepare("SELECT id,role,email,phone FROM users WHERE id=?").bind(userId).first();
  if(!patient||patient.role!=="customer")throw new Error("Patient account is unavailable or is not a customer account.");
- await ensureAccountStatus(DB);await ensureAppointmentDetails(DB);await ensurePatientRecords(DB);await ensurePhase7(DB);await ensurePhase8(DB);await ensureBilling(DB);await ensureLoyalty(DB);
+ await ensureAccountStatus(DB);await ensureAppointmentDetails(DB);await ensurePatientRecords(DB);await ensurePhase7(DB);await ensurePhase8(DB);await ensureBilling(DB);await ensureLoyalty(DB);await ensureSupportTables(DB);
  await DB.prepare("CREATE TABLE IF NOT EXISTS password_resets (id TEXT PRIMARY KEY,user_id TEXT NOT NULL,token_hash TEXT NOT NULL UNIQUE,expires_at TEXT NOT NULL,used_at TEXT,created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)").run();
  await DB.prepare("CREATE TABLE IF NOT EXISTS newsletter_subscribers (email TEXT PRIMARY KEY COLLATE NOCASE, consent_at TEXT NOT NULL DEFAULT (datetime('now')), source TEXT NOT NULL DEFAULT ('website'), status TEXT NOT NULL DEFAULT ('subscribed'))").run();
  const replacementEmail="closed+"+userId.replace(/[^a-zA-Z0-9_-]/g,"").slice(0,80)+"@deleted.invalid";
  const randomSalt=id(),randomPassword=id()+id(),replacementHash=await passwordHash(randomPassword,randomSalt);
  const statements=[
+  DB.prepare("UPDATE support_chats SET status='closed',updated_at=datetime('now') WHERE customer_user_id=?").bind(userId),
   DB.prepare("DELETE FROM sessions WHERE user_id=?").bind(userId),
   DB.prepare("DELETE FROM password_resets WHERE user_id=?").bind(userId),
   DB.prepare("DELETE FROM newsletter_subscribers WHERE lower(email)=lower(?)").bind(patient.email),
@@ -450,16 +451,16 @@ async function handleRequest({request,env}) {
    await ensureSupportTables(env.DB);
    const chatId=url.searchParams.get("chat_id")||"",token=request.headers.get("x-support-token")||"";
    if(!chatId||!token)return json({error:"Support conversation credentials are required."},401);
-   const chat=await env.DB.prepare("SELECT id,status FROM support_chats WHERE id=? AND access_hash=?").bind(chatId,await hash(token)).first();
-   if(!chat)return json({error:"Support conversation not found."},404);
+   await ensureAccountStatus(env.DB);const chat=await env.DB.prepare("SELECT c.id,c.status,COALESCE(u.account_status,'active') AS account_status FROM support_chats c LEFT JOIN users u ON u.id=c.customer_user_id WHERE c.id=? AND c.access_hash=?").bind(chatId,await hash(token)).first();
+   if(!chat||chat.account_status!=="active")return json({error:"Support conversation not found."},404);
    const rows=await env.DB.prepare("SELECT sender_type,message,created_at FROM support_messages WHERE chat_id=? ORDER BY created_at,id LIMIT 200").bind(chatId).all();
    return json({status:chat.status,messages:rows.results});
   }
   if(path==="/api/support/messages"&&method==="POST"){
    const x=await body(request),chatId=String(x?.chat_id||""),token=request.headers.get("x-support-token")||"",message=String(x?.message||"").trim();
    if(!chatId||!token||!message||message.length>2000)return json({error:"Enter a message to send."},400);
-   const chat=await env.DB.prepare("SELECT id,status FROM support_chats WHERE id=? AND access_hash=?").bind(chatId,await hash(token)).first();
-   if(!chat||chat.status!=="open")return json({error:"This support conversation is unavailable or closed."},404);
+   await ensureAccountStatus(env.DB);const chat=await env.DB.prepare("SELECT c.id,c.status,COALESCE(u.account_status,'active') AS account_status FROM support_chats c LEFT JOIN users u ON u.id=c.customer_user_id WHERE c.id=? AND c.access_hash=?").bind(chatId,await hash(token)).first();
+   if(!chat||chat.status!=="open"||chat.account_status!=="active")return json({error:"This support conversation is unavailable or closed."},404);
    await env.DB.prepare("INSERT INTO support_messages(id,chat_id,sender_type,message) VALUES(?,?,?,?)").bind(id(),chatId,"customer",message).run();
    await env.DB.prepare("UPDATE support_chats SET updated_at=datetime('now') WHERE id=?").bind(chatId).run();
    return json({ok:true});
