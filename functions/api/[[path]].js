@@ -55,7 +55,10 @@ async function decryptPatientRecord(ivText,cipherText,secret){
 }
 async function ensureAccountStatus(DB){
  const info=await DB.prepare("PRAGMA table_info(users)").all();
- if(!info.results.some(c=>c.name==="account_status"))await DB.prepare("ALTER TABLE users ADD COLUMN account_status TEXT NOT NULL DEFAULT 'active' CHECK(account_status IN ('active','closed'))").run();
+ if(!info.results.some(c=>c.name==="account_status")){
+  try{await DB.prepare("ALTER TABLE users ADD COLUMN account_status TEXT NOT NULL DEFAULT 'active' CHECK(account_status IN ('active','closed'))").run();}
+  catch(e){if(!String(e?.message||e).toLowerCase().includes("duplicate column"))throw e;}
+ }
 }
 async function ensurePatientRecords(DB){
  await DB.prepare("CREATE TABLE IF NOT EXISTS patient_records (id TEXT PRIMARY KEY,patient_user_id TEXT NOT NULL,created_by TEXT NOT NULL,record_date TEXT NOT NULL,record_type TEXT NOT NULL,iv TEXT NOT NULL,ciphertext TEXT NOT NULL,created_at TEXT NOT NULL DEFAULT (datetime('now')),updated_at TEXT NOT NULL DEFAULT (datetime('now')))").run();
