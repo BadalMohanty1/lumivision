@@ -9,25 +9,20 @@ const PREFIX = "lumivision/";
 const BUCKET = process.env.R2_BUCKET || "lumivision-backups";
 const WRANGLER = ["--yes", "wrangler@4"];
 const required = [
-  "CF_ACCOUNT_ID",
-  "CLOUDFLARE_API_TOKEN",
-  "BACKUP_ENCRYPTION_KEY",
-  "R2_ACCESS_KEY_ID",
-  "R2_SECRET_ACCESS_KEY",
-  "GITHUB_RUN_ID",
-  "GITHUB_RUN_ATTEMPT"
+  "CF_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN", "BACKUP_ENCRYPTION_KEY",
+  "R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY", "TEST_DATABASE_NAME"
 ];
 const missing = required.filter(key => !process.env[key]);
 if (missing.length) throw new Error("Missing restore-test configuration: " + missing.join(", "));
 if (process.env.BACKUP_ENCRYPTION_KEY.length < 32) {
   throw new Error("BACKUP_ENCRYPTION_KEY must contain at least 32 characters.");
 }
-if (!/^lumivision-restore-test-[0-9]+-[0-9]+$/.test(
-  `lumivision-restore-test-${process.env.GITHUB_RUN_ID}-${process.env.GITHUB_RUN_ATTEMPT}`
-)) throw new Error("Unsafe temporary database name.");
+const testDatabase = process.env.TEST_DATABASE_NAME;
+if (!/^lumivision-restore-test-[0-9]+-[0-9]+$/.test(testDatabase)) {
+  throw new Error("Unsafe temporary database name. The restore test only accepts its generated test-database name.");
+}
 
-const testDatabase = `lumivision-restore-test-${process.env.GITHUB_RUN_ID}-${process.env.GITHUB_RUN_ATTEMPT}`;
-const endpoint = `https://${process.env.CF_ACCOUNT_ID}.r2.cloudflarestorage.com`;
+const endpoint = "https://" + process.env.CF_ACCOUNT_ID + ".r2.cloudflarestorage.com";
 const awsEnv = {
   ...process.env,
   AWS_ACCESS_KEY_ID: process.env.R2_ACCESS_KEY_ID,
@@ -55,18 +50,11 @@ const run = async (command, args, options = {}) => {
 const tempDir = await mkdtemp(join(tmpdir(), "lumivision-restore-test-"));
 const encryptedPath = join(tempDir, "backup.sql.aes");
 const plaintextPath = join(tempDir, "restored.sql");
-let createAttempted = false;
-let failure = null;
 
 try {
   const listing = await run("aws", [
-    "s3api", "list-objects-v2",
-    "--bucket", BUCKET,
-    "--prefix", PREFIX,
-    "--endpoint-url", endpoint,
-    "--region", "auto",
-    "--no-cli-pager",
-    "--output", "json"
+    "s3api", "list-objects-v2", "--bucket", BUCKET, "--prefix", PREFIX,
+    "--endpoint-url", endpoint, "--region", "auto", "--no-cli-pager", "--output", "json"
   ]);
   const objects = JSON.parse(listing.stdout || "{}").Contents || [];
   const latest = objects
@@ -79,14 +67,8 @@ try {
 
   console.log("Selected encrypted backup:", latest.Key);
   await run("aws", [
-    "s3api", "get-object",
-    "--bucket", BUCKET,
-    "--key", latest.Key,
-    encryptedPath,
-    "--endpoint-url", endpoint,
-    "--region", "auto",
-    "--no-cli-pager",
-    "--output", "json"
+    "s3api", "get-object", "--bucket", BUCKET, "--key", latest.Key, encryptedPath,
+    "--endpoint-url", endpoint, "--region", "auto", "--no-cli-pager", "--output", "json"
   ]);
   const downloaded = await stat(encryptedPath);
   if (!downloaded.size) throw new Error("Downloaded backup is empty.");
@@ -94,17 +76,13 @@ try {
   await run("node", ["scripts/decrypt-backup.mjs", encryptedPath, plaintextPath]);
   const plain = await stat(plaintextPath);
   if (!plain.size) throw new Error("Decrypted SQL file is empty.");
-  console.log("Encrypted backup downloaded and authenticated; plaintext SQL stays on the ephemeral runner.");
-
-  createAttempted = true;
-  await run("npx", [...WRANGLER, "d1", "create", testDatabase, "--location", "apac"]);
-  console.log("Created isolated temporary D1 database:", testDatabase);
+  console.log("Encrypted backup authenticated; plaintext SQL stays on the ephemeral runner.");
 
   await run("npx", [
     ...WRANGLER, "d1", "execute", testDatabase,
     "--remote", "--file", plaintextPath, "--yes"
   ]);
-  console.log("Imported encrypted backup into the temporary D1 database.");
+  console.log("Imported backup into the isolated temporary D1 database.");
 
   const verificationSql =
     "SELECT 'RESTORE_OK' AS result WHERE " +
@@ -118,24 +96,8 @@ try {
   if (!verification.stdout.includes("RESTORE_OK") && !verification.stderr.includes("RESTORE_OK")) {
     throw new Error("Restore verification did not find all seven core tables and at least one user record.");
   }
-  console.log("RESTORE TEST PASSED: core schema and administrator/user record are present.");
-} catch (error) {
-  failure = error;
+  console.log("RESTORE TEST PASSED: all seven core tables and at least one user record are present.");
 } finally {
-  if (createAttempted) {
-    try {
-      await run("npx", [...WRANGLER, "d1", "delete", testDatabase, "--skip-confirmation"]);
-      console.log("Temporary restore-test database deleted.");
-    } catch (cleanupError) {
-      console.error("IMPORTANT: temporary restore-test database cleanup failed. Delete this database manually in Cloudflare D1:", testDatabase);
-      if (!failure) failure = cleanupError;
-    }
-  }
   await rm(tempDir, { recursive: true, force: true });
   console.log("Temporary encrypted and decrypted files removed from the runner.");
-}
-
-if (failure) {
-  console.error("LUMIVISION restore test failed:", String(failure.message || failure));
-  process.exitCode = 1;
 }
