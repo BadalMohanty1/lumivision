@@ -317,6 +317,47 @@ async function handleRequest({request,env}) {
   }
   const user=await requireAuth(request,env);
 
+  // Account deletion requests are reviewed by an administrator; no patient data is deleted automatically.
+  if(path==="/api/account-deletion-requests"&&method==="POST"){
+   if(!user||user.role!=="customer")return json({error:"Sign in with your patient account to submit a deletion request."},401);
+   await ensureSecurity(env.DB);
+   if(await securityRateLimited(env.DB,request,"account_deletion_request",user.id,4,1,1440))return json({error:"You already have a recent request. Please wait for the clinic to review it."},429);
+   await env.DB.prepare("CREATE TABLE IF NOT EXISTS account_deletion_requests (id TEXT PRIMARY KEY,user_id TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','verification_required','verified','processing','fulfilled','rejected')),patient_message TEXT NOT NULL DEFAULT '',admin_note TEXT NOT NULL DEFAULT '',reviewed_by TEXT,created_at TEXT NOT NULL DEFAULT (datetime('now')),updated_at TEXT NOT NULL DEFAULT (datetime('now')),reviewed_at TEXT,fulfilled_at TEXT)").run();
+   const active=await env.DB.prepare("SELECT id,status FROM account_deletion_requests WHERE user_id=? AND status NOT IN ('fulfilled','rejected') ORDER BY created_at DESC LIMIT 1").bind(user.id).first();
+   if(active)return json({error:"You already have an open deletion request.",request:active},409);
+   const x=await body(request),message=String(x?.message||"").trim();
+   if(message.length>500)return json({error:"The optional message must be 500 characters or fewer."},400);
+   const requestId=id();
+   await env.DB.prepare("INSERT INTO account_deletion_requests(id,user_id,patient_message) VALUES(?,?,?)").bind(requestId,user.id,message).run();
+   await ensurePhase7(env.DB);await logPatientAudit(env.DB,user.id,"account_deletion_requested",user.id,"request_id="+requestId);
+   await securityEvent(env.DB,request,"account_deletion_request",user.id);
+   return json({ok:true,request:{id:requestId,status:"pending",created_at:new Date().toISOString()},message:"Your request has been submitted for administrator review. Your account remains active until the review process is completed."},201);
+  }
+  if(path==="/api/account-deletion-requests"&&method==="GET"){
+   if(!user)return json({error:"Please sign in to view deletion requests."},401);
+   await env.DB.prepare("CREATE TABLE IF NOT EXISTS account_deletion_requests (id TEXT PRIMARY KEY,user_id TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','verification_required','verified','processing','fulfilled','rejected')),patient_message TEXT NOT NULL DEFAULT '',admin_note TEXT NOT NULL DEFAULT '',reviewed_by TEXT,created_at TEXT NOT NULL DEFAULT (datetime('now')),updated_at TEXT NOT NULL DEFAULT (datetime('now')),reviewed_at TEXT,fulfilled_at TEXT)").run();
+   if(user.role==="admin"){
+    const rows=await env.DB.prepare("SELECT r.id,r.status,r.patient_message,r.admin_note,r.created_at,r.updated_at,r.reviewed_at,r.fulfilled_at,u.id AS patient_user_id,u.name AS patient_name,u.email AS patient_email,u.phone AS patient_phone,a.name AS reviewer_name FROM account_deletion_requests r LEFT JOIN users u ON u.id=r.user_id LEFT JOIN users a ON a.id=r.reviewed_by ORDER BY CASE r.status WHEN 'pending' THEN 0 WHEN 'verification_required' THEN 1 WHEN 'verified' THEN 2 WHEN 'processing' THEN 3 ELSE 4 END,r.created_at DESC LIMIT 200").all();
+    return json({requests:rows.results||[]});
+   }
+   const rows=await env.DB.prepare("SELECT id,status,patient_message,admin_note,created_at,updated_at,reviewed_at,fulfilled_at FROM account_deletion_requests WHERE user_id=? ORDER BY created_at DESC LIMIT 20").bind(user.id).all();
+   return json({requests:rows.results||[]});
+  }
+  if(path==="/api/admin/account-deletion-request"&&method==="PATCH"){
+   if(!user||user.role!=="admin")return json({error:"Administrator access required."},403);
+   await env.DB.prepare("CREATE TABLE IF NOT EXISTS account_deletion_requests (id TEXT PRIMARY KEY,user_id TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','verification_required','verified','processing','fulfilled','rejected')),patient_message TEXT NOT NULL DEFAULT '',admin_note TEXT NOT NULL DEFAULT '',reviewed_by TEXT,created_at TEXT NOT NULL DEFAULT (datetime('now')),updated_at TEXT NOT NULL DEFAULT (datetime('now')),reviewed_at TEXT,fulfilled_at TEXT)").run();
+   const x=await body(request),requestId=String(x?.id||""),status=String(x?.status||""),note=String(x?.admin_note||"").trim();
+   if(!requestId||!["verification_required","verified","processing","fulfilled","rejected"].includes(status)||note.length<5||note.length>1000)return json({error:"Select a valid review status and enter an administrative note (5–1,000 characters)."},400);
+   const current=await env.DB.prepare("SELECT id,user_id,status FROM account_deletion_requests WHERE id=?").bind(requestId).first();
+   if(!current)return json({error:"Deletion request not found."},404);
+   const allowed={pending:["verification_required","verified","rejected"],verification_required:["verified","rejected"],verified:["processing","rejected"],processing:["fulfilled","rejected"],fulfilled:[],rejected:[]};
+   if(!allowed[current.status]?.includes(status))return json({error:"That status transition is not allowed. Refresh the request list."},409);
+   if(status==="fulfilled"&&x.confirm_retention_review!==true)return json({error:"Confirm that the linked clinical, appointment, order and financial records were reviewed before marking this request fulfilled."},400);
+   await env.DB.prepare("UPDATE account_deletion_requests SET status=?,admin_note=?,reviewed_by=?,updated_at=datetime('now'),reviewed_at=COALESCE(reviewed_at,datetime('now')),fulfilled_at=CASE WHEN ?='fulfilled' THEN datetime('now') ELSE fulfilled_at END WHERE id=?").bind(status,note,user.id,status,requestId).run();
+   await ensurePhase7(env.DB);await logPatientAudit(env.DB,user.id,"account_deletion_"+status,current.user_id,"request_id="+requestId+"; note="+note.slice(0,220));
+   return json({ok:true,status,message:status==="fulfilled"?"Request marked fulfilled. Ensure the documented deletion/de-identification and retention actions have actually been completed.":"Deletion request review status updated."});
+  }
+
   if(path==="/api/support/start"&&method==="POST"){
    await env.DB.prepare("CREATE TABLE IF NOT EXISTS support_chats (id TEXT PRIMARY KEY, access_hash TEXT NOT NULL, customer_name TEXT NOT NULL, customer_phone TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'open', created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT NOT NULL DEFAULT (datetime('now')))").run();
    await env.DB.prepare("CREATE TABLE IF NOT EXISTS support_messages (id TEXT PRIMARY KEY, chat_id TEXT NOT NULL, sender_type TEXT NOT NULL CHECK(sender_type IN ('customer','executive')), message TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT (datetime('now')))").run();
