@@ -89,7 +89,7 @@ async function finalizePatientAccountDeletion(DB,requestId,userId,adminId,note){
   DB.prepare("UPDATE users SET email=?,name='Closed account',phone=NULL,password_hash=?,password_salt=? WHERE id=? AND role='customer'").bind(replacementEmail,replacementHash,randomSalt,userId)
  ];
  await DB.batch(statements);
- await logPatientAudit(DB,adminId,"account_deletion_data_minimised",userId,"request_id="+requestId+"; direct contact fields cleared; clinical and financial source records retained under restricted access; admin_note="+String(note||"").slice(0,120));
+ await logPatientAudit(DB,adminId,"account_deletion_data_minimised",userId,"request_id="+requestId+"; direct contact fields cleared; retained source records require separate access-control review);
 }
 async function ensureLoyalty(DB){
  await DB.prepare("CREATE TABLE IF NOT EXISTS loyalty_memberships (customer_user_id TEXT PRIMARY KEY REFERENCES users(id),status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active','withdrawn')),enrolled_at TEXT NOT NULL DEFAULT (datetime('now')),updated_at TEXT NOT NULL DEFAULT (datetime('now')))").run();
@@ -413,7 +413,7 @@ async function handleRequest({request,env}) {
    if(status==="fulfilled"){
     try{
      await finalizePatientAccountDeletion(env.DB,requestId,current.user_id,user.id,note);
-     await env.DB.prepare("UPDATE account_deletion_requests SET status='fulfilled',admin_note=?,reviewed_by=?,updated_at=datetime('now'),reviewed_at=COALESCE(reviewed_at,datetime('now')),fulfilled_at=datetime('now') WHERE id=? AND status='processing'").bind(note,user.id,requestId).run();
+     await env.DB.prepare("UPDATE account_deletion_requests SET status='fulfilled',admin_note='Account access closed. Retained records require separate access-control and retention review.',reviewed_by=?,updated_at=datetime('now'),reviewed_at=COALESCE(reviewed_at,datetime('now')),fulfilled_at=datetime('now') WHERE id=? AND status='processing'").bind(user.id,requestId).run();
     }catch(e){console.error("Account deletion processing failed",e);return json({error:"Account closure could not be completed. The request remains in processing; review the database and retry only after reconciliation."},500)}
     await ensurePhase7(env.DB);await logPatientAudit(env.DB,user.id,"account_deletion_fulfilled",current.user_id,"request_id="+requestId+"; login disabled; direct identifiers cleared where supported; retained clinical/financial records remain linked and restricted.");
     return json({ok:true,status:"fulfilled",message:"Account sign-in has been disabled, sessions revoked and eligible direct contact fields cleared. Clinical and financial records were retained for controlled access; this is not a claim that all historical data has been erased."});
