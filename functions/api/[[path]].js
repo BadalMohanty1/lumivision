@@ -559,9 +559,9 @@ async function handleRequest({request,env}) {
    return json({customers:(rows.results||[]).map(r=>({...r,tier:loyaltyTier(Number(r.points||0))}))});
   }
   if(path==="/api/admin/loyalty/adjust"&&method==="POST"){
-   if(!user||user.role!=="admin")return json({error:"Administrator access required."},403);await ensureLoyalty(env.DB);const x=await body(request);
+   if(!user||user.role!=="admin")return json({error:"Administrator access required."},403);await ensureLoyalty(env.DB);await ensureAccountStatus(env.DB);const x=await body(request);
    if(!x||typeof x.customer_email!=="string"||!validEmail(x.customer_email)||!Number.isInteger(x.points)||x.points===0||Math.abs(x.points)>10000||typeof x.description!=="string"||x.description.trim().length<3||x.description.length>160||!["adjustment","redeemed"].includes(x.transaction_type))return json({error:"Enter a registered customer email, valid points and a short reason."},400);
-   const patient=await env.DB.prepare("SELECT id FROM users WHERE email=? AND role='customer'").bind(x.customer_email.trim().toLowerCase()).first();if(!patient)return json({error:"Registered customer not found."},404);
+   const patient=await env.DB.prepare("SELECT id,account_status FROM users WHERE email=? AND role='customer'").bind(x.customer_email.trim().toLowerCase()).first();if(!patient)return json({error:"Registered customer not found."},404);if(patient.account_status==="closed")return json({error:"Loyalty adjustments are disabled for closed accounts."},403);
    const current=await env.DB.prepare("SELECT COALESCE(SUM(points),0) AS balance FROM loyalty_transactions WHERE customer_user_id=?").bind(patient.id).first();if(Number(current.balance||0)+x.points<0)return json({error:"Redemption exceeds the customer's available points."},409);
    if((x.transaction_type==="redeemed"&&x.points>=0)||(x.transaction_type==="adjustment"&&x.points===0))return json({error:"Redemptions must be negative points; adjustments may add or remove points."},400);
    await env.DB.prepare("INSERT INTO loyalty_transactions(id,customer_user_id,points,transaction_type,description,created_by) VALUES(?,?,?,?,?,?)").bind(id(),patient.id,x.points,x.transaction_type,x.description.trim(),user.id).run();const balance=Number(current.balance||0)+x.points;return json({ok:true,balance,tier:loyaltyTier(balance)});
