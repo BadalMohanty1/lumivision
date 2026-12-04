@@ -173,3 +173,25 @@ test("retained clinical access includes appointment and consent history", async 
   assert.match(block, /appointments:appointments\.results/);
   assert.match(block, /consents:consents\.results/);
 });
+
+test("closed-account support chats are removed from routine support access", async () => {
+  const api = await readFile(new URL("../functions/api/[[path]].js", import.meta.url), "utf8");
+  const start = api.indexOf("async function finalizePatientAccountDeletion");
+  const end = api.indexOf("async function ensureLoyalty", start);
+  const finalizer = api.slice(start, end);
+  assert.match(finalizer, /SET status='closed',customer_user_id=\?,customer_name='Former patient',customer_phone=''/);
+  assert.match(api, /if\(!chat\|\|chat\.account_status!==\"active\"\)return json\(\{error:\"Support conversation not found\.\"\},404\)/);
+  assert.match(api, /COALESCE\(u\.account_status,'active'\)='active'\) ORDER BY c\.updated_at DESC/);
+});
+
+test("retained support conversations have a separate audited closed-account route", async () => {
+  const api = await readFile(new URL("../functions/api/[[path]].js", import.meta.url), "utf8");
+  const start = api.indexOf('path==="/api/admin/retained-support-chats"');
+  assert.notEqual(start, -1);
+  const block = api.slice(start, start + 2600);
+  assert.match(block, /user\.role!=="admin"/);
+  assert.match(block, /reason\.length<20/);
+  assert.match(block, /account_status!=="closed"/);
+  assert.match(block, /retained_support_chats_access/);
+  assert.match(block, /support_messages WHERE chat_id=\?/);
+});
