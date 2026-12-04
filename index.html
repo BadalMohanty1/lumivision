@@ -936,7 +936,21 @@ document.getElementById('booking').addEventListener('submit',async function(e){
  try{const result=await lvApi('appointments',{method:'POST',body:JSON.stringify(payload)});status.textContent='Your appointment request '+result.id+' has been received. Status: Requested. The clinic will contact you after reviewing your preferred date and time.';const successLayer=$('appointment-success');$('appointment-success-detail').textContent='Reference: '+result.id+' · '+payload.service+' · '+payload.preferred_date+' at '+payload.preferred_time;successLayer.hidden=false;successLayer.style.display='flex';$('appointment-success-close').focus();this.reset();$('name').value=lvUser.name||'';$('phone').value=lvUser.phone||'';$('booking-email').value=lvUser.email||'';$('gender').value='Prefer not to say';appointmentDate.min=new Date().toLocaleDateString('en-CA',{timeZone:'Asia/Kolkata'});$('time').innerHTML='<option value="">Choose a date first</option>';$('time').disabled=true;await loadDashboard()}
  catch(err){status.textContent=err.message}finally{btn.disabled=false}
 });
-$('appointment-success-close').addEventListener('click',()=>{$('appointment-success').hidden=true;$('appointment-success').style.display='none'});$('appointment-success').addEventListener('click',e=>{if(e.target===$('appointment-success')){$('appointment-success').hidden=true;$('appointment-success').style.display='none'}});
+function closeAppointmentSuccess(){
+ const layer=document.getElementById('appointment-success');
+ if(!layer)return;
+ layer.style.setProperty('display','none','important');
+ layer.hidden=true;
+ layer.setAttribute('aria-hidden','true');
+}
+$('appointment-success-close').addEventListener('click',function(e){e.preventDefault();e.stopPropagation();closeAppointmentSuccess()});
+$('appointment-success').addEventListener('click',function(e){if(e.target===this)closeAppointmentSuccess()});
+/* Capture-phase fallback for mobile taps and any nested button content. */
+document.addEventListener('click',function(e){
+ const close=e.target.closest('#appointment-success-close');
+ if(close){e.preventDefault();e.stopImmediatePropagation();closeAppointmentSuccess()}
+},true);
+document.addEventListener('keydown',function(e){if(e.key==='Escape'&&!$('appointment-success').hidden)closeAppointmentSuccess()});
 function prefillAppointmentContact(){if(!lvUser)return;$('name').value=lvUser.name||'';$('phone').value=lvUser.phone||'';$('booking-email').value=lvUser.email||''}
 prefillAppointmentContact();
 /* Independent delegated retry: keeps the button usable if an earlier page handler fails. */
