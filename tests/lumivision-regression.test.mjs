@@ -256,3 +256,24 @@ test("deletion fulfilment uses a unique guarded token for concurrent request pro
   assert.match(finalizer, /fulfillment_token=\?/);
   assert.match(finalizer, /await DB\.batch\(statements\)/);
 });
+
+test("retained support chats are paginated and excluded from routine access after patient linking", async () => {
+  const api = await readFile(new URL("../functions/api/[[path]].js", import.meta.url), "utf8");
+  const finalizerStart = api.indexOf("async function finalizePatientAccountDeletion");
+  const finalizerEnd = api.indexOf("async function ensureLoyalty", finalizerStart);
+  const finalizer = api.slice(finalizerStart, finalizerEnd);
+  assert.match(finalizer, /SET status='closed',customer_user_id=\?/);
+  assert.match(finalizer, /customer_name='Former patient',customer_phone=''/);
+  const retainedStart = api.indexOf('path==="/api/admin/retained-support-chats"');
+  const retainedEnd = api.indexOf('if(path==="/api/admin/patient-timeline"', retainedStart);
+  const retained = api.slice(retainedStart, retainedEnd);
+  assert.ok(retained.indexOf("retained_support_chats_access") < retained.indexOf("SELECT COUNT(*)"));
+  assert.ok(retained.includes("LIMIT ? OFFSET ?"));
+  assert.ok(retained.includes("messages_pagination"));
+  const routineMessageStart = api.indexOf('path==="/api/admin/support/messages"');
+  const routineMessageEnd = api.indexOf('if(path==="/api/admin/support/chats"', routineMessageStart);
+  assert.ok(api.slice(routineMessageStart, routineMessageEnd).includes("COALESCE(u.account_status,'active')='active'"));
+  const routineChatsStart = api.indexOf('path==="/api/admin/support/chats"');
+  const routineChatsEnd = api.indexOf('if(path==="/api/admin/backups"', routineChatsStart);
+  assert.ok(api.slice(routineChatsStart, routineChatsEnd).includes("COALESCE(u.account_status,'active')='active'"));
+});
