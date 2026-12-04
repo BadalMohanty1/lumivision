@@ -159,10 +159,20 @@ async function ensureInventory(DB){
  await DB.prepare("CREATE INDEX IF NOT EXISTS inventory_movements_date ON inventory_movements(created_at DESC)").run();
  await DB.prepare("INSERT INTO inventory_movements(id,product_id,movement_type,quantity_change,unit_cost,reference,reason,created_by) SELECT lower(hex(randomblob(16))),p.id,'adjustment',p.stock,0,'OPENING','Opening balance when movement ledger was enabled','system' FROM products p WHERE p.stock>0 AND NOT EXISTS(SELECT 1 FROM inventory_movements m WHERE m.product_id=p.id)").run();
 }
-async function auth(req,env){const token=getCookie(req,"lv_session");if(!token)return null;const th=await hash(token);const row=await env.DB.prepare("SELECT u.id,u.email,u.name,u.phone,u.role FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND s.expires_at>datetime('now')").bind(th).first();return row||null}
+async function auth(req,env){const token=getCookie(req,"lv_session");if(!token)return null;const th=await hash(token);const row=await env.DB.prepare("SELECT u.id,u.email,u.name,u.phone,u.role FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND s.expires_at>datetime('now') AND u.deleted_at IS NULL").bind(th).first();return row||null}
 async function requireAuth(req,env){const user=await auth(req,env);return user}
+async function ensureAccountLifecycle(DB){
+ const info=await DB.prepare("PRAGMA table_info(users)").all();
+ if(!info.results.some(c=>c.name==="deleted_at")){
+  try{await DB.prepare("ALTER TABLE users ADD COLUMN deleted_at TEXT").run()}
+  catch(e){if(!/duplicate column name/i.test(String(e)))throw e}
+ }
+ await DB.prepare("CREATE TABLE IF NOT EXISTS account_deletion_events (id TEXT PRIMARY KEY,user_id TEXT NOT NULL,event_type TEXT NOT NULL,created_at TEXT NOT NULL DEFAULT (datetime('now')))").run();
+ await DB.prepare("CREATE INDEX IF NOT EXISTS account_deletion_events_user_idx ON account_deletion_events(user_id,created_at DESC)").run();
+}
 async function handleRequest({request,env}) {
  if(!env.DB)return json({error:"Authentication database is not connected yet. Please finish the Cloudflare D1 setup."},503);
+ await ensureAccountLifecycle(env.DB);
  const url=new URL(request.url), path=url.pathname.replace(/\/$/,""), method=request.method;
  if(path==="/api/visitor-count"&&method==="GET"){
   try{
@@ -292,7 +302,7 @@ async function handleRequest({request,env}) {
    const loginType=x.login_type==="admin"?"admin":"patient";
    const loginEmail=x.email.trim().toLowerCase();
    if(await securityRateLimited(env.DB,request,"login_failed",loginEmail,12,8,15))return json({error:"Too many unsuccessful sign-in attempts. Please wait 15 minutes before trying again."},429);
-   const u=await env.DB.prepare("SELECT id,email,name,phone,role,password_hash,password_salt FROM users WHERE email=?").bind(loginEmail).first();
+   const u=await env.DB.prepare("SELECT id,email,name,phone,role,password_hash,password_salt FROM users WHERE email=? AND deleted_at IS NULL").bind(loginEmail).first();
    const candidate=u?await passwordHash(x.password,u.password_salt):"";
    if(!u||candidate!==u.password_hash){await securityEvent(env.DB,request,"login_failed",loginEmail);return json({error:"Email or password is incorrect."},401);}
    if((loginType==="admin"&&u.role!=="admin")||(loginType==="patient"&&u.role==="admin"))return json({error:loginType==="admin"?"This account does not have administrator access.":"Administrator accounts must use Admin sign in."},403);
@@ -316,6 +326,44 @@ async function handleRequest({request,env}) {
    return json({date,timezone:"Asia/Kolkata",slots});
   }
   const user=await requireAuth(request,env);
+
+  if(path==="/api/account/delete"&&method==="POST"){
+   if(!user)return json({error:"Please sign in again before deleting your account."},401);
+   if(user.role==="admin")return json({error:"Administrator accounts cannot be deleted through patient self-service. Contact LUMIVISION to arrange a controlled administrator-account change."},403);
+   await ensureSecurity(env.DB);
+   if(await securityRateLimited(env.DB,request,"account_delete_attempt",user.id,5,3,60))return json({error:"Too many deletion attempts. Please try again later."},429);
+   await securityEvent(env.DB,request,"account_delete_attempt",user.id);
+   const x=await body(request);
+   if(!x||typeof x.password!=="string"||x.password.length<10||x.password.length>128||x.confirmation!=="DELETE MY ACCOUNT")return json({error:"Enter your current password and type DELETE MY ACCOUNT exactly to confirm."},400);
+   const current=await env.DB.prepare("SELECT id,email,password_hash,password_salt FROM users WHERE id=? AND deleted_at IS NULL").bind(user.id).first();
+   if(!current)return json({error:"This account is already unavailable."},404);
+   const suppliedHash=await passwordHash(x.password,current.password_salt);
+   if(suppliedHash!==current.password_hash)return json({error:"The current password is incorrect. No changes were made."},401);
+
+   // Preserve service and legal/business records; remove or revoke account-only data.
+   await ensurePhase7(env.DB);
+   await ensurePhase8(env.DB);
+   await ensureLoyalty(env.DB);
+   await env.DB.prepare("CREATE TABLE IF NOT EXISTS password_resets (id TEXT PRIMARY KEY,user_id TEXT NOT NULL,token_hash TEXT NOT NULL UNIQUE,expires_at TEXT NOT NULL,used_at TEXT,created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)").run();
+   await env.DB.prepare("CREATE TABLE IF NOT EXISTS newsletter_subscribers (email TEXT PRIMARY KEY COLLATE NOCASE,consent_at TEXT NOT NULL DEFAULT (datetime('now')),source TEXT NOT NULL DEFAULT ('website'),status TEXT NOT NULL DEFAULT ('subscribed'))").run();
+
+   const replacementEmail="deleted+"+current.id+"@accounts.lumivision.invalid";
+   const replacementSalt=id();
+   const replacementPasswordHash=await passwordHash(id()+id()+id(),replacementSalt);
+   await env.DB.batch([
+    env.DB.prepare("DELETE FROM sessions WHERE user_id=?").bind(user.id),
+    env.DB.prepare("DELETE FROM password_resets WHERE user_id=?").bind(user.id),
+    env.DB.prepare("DELETE FROM wishlist WHERE user_id=?").bind(user.id),
+    env.DB.prepare("DELETE FROM newsletter_subscribers WHERE email=?").bind(current.email),
+    env.DB.prepare("UPDATE patient_consents SET status='revoked',notes='Consent revoked during self-service account deletion',recorded_by='self-service account deletion',updated_at=datetime('now') WHERE patient_user_id=? AND status='granted'").bind(user.id),
+    env.DB.prepare("UPDATE loyalty_memberships SET status='withdrawn',updated_at=datetime('now') WHERE customer_user_id=?").bind(user.id),
+    env.DB.prepare("UPDATE patient_notifications SET recipient_phone='[redacted]' WHERE patient_user_id=?").bind(user.id),
+    env.DB.prepare("UPDATE users SET email=?,name='Deleted account',phone=NULL,password_hash=?,password_salt=?,deleted_at=datetime('now') WHERE id=? AND deleted_at IS NULL").bind(replacementEmail,replacementPasswordHash,replacementSalt,user.id),
+    env.DB.prepare("INSERT INTO account_deletion_events(id,user_id,event_type) VALUES(?,?,'self_service_completed')").bind(id(),user.id)
+   ]);
+   const headers={"content-type":"application/json; charset=utf-8","cache-control":"no-store","set-cookie":cookie("",0)};
+   return new Response(JSON.stringify({ok:true,message:"Your LUMIVISION sign-in account has been deleted. Active sessions and account access are revoked. Appointment, order, clinical, invoice, payment and audit records may be retained where needed for care, service delivery, legal or accounting duties, security, or dispute resolution."}),{status:200,headers});
+  }
 
   if(path==="/api/support/start"&&method==="POST"){
    await env.DB.prepare("CREATE TABLE IF NOT EXISTS support_chats (id TEXT PRIMARY KEY, access_hash TEXT NOT NULL, customer_name TEXT NOT NULL, customer_phone TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'open', created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT NOT NULL DEFAULT (datetime('now')))").run();
