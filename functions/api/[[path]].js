@@ -273,7 +273,7 @@ async function handleRequest({request,env}) {
   if(path==="/api/appointment-slots"&&method==="GET"){
    // Keep availability reads independent from the unique-index migration used by booking writes.
    await ensureAppointmentDetails(env.DB);
-   await env.DB.prepare("CREATE TABLE IF NOT EXISTS appointment_slot_blocks (id TEXT PRIMARY KEY,slot_date TEXT NOT NULL,slot_time TEXT NOT NULL,reason TEXT,created_by TEXT NOT NULL,created_at TEXT NOT NULL DEFAULT ('now'),UNIQUE(slot_date,slot_time))").run();
+   await env.DB.prepare("CREATE TABLE IF NOT EXISTS appointment_slot_blocks (id TEXT PRIMARY KEY,slot_date TEXT NOT NULL,slot_time TEXT NOT NULL,reason TEXT,created_by TEXT NOT NULL,created_at TEXT NOT NULL DEFAULT (datetime('now')),UNIQUE(slot_date,slot_time))").run();
    const date=String(url.searchParams.get("date")||"");
    if(!validClinicDate(date)||date<clinicDateIST())return json({error:"Choose a valid date from today onward."},400);
    const [rows,blocks]=await Promise.all([env.DB.prepare("SELECT preferred_time,status FROM appointments WHERE preferred_date=? AND status IN ('requested','confirmed')").bind(date).all(),env.DB.prepare("SELECT slot_time,reason FROM appointment_slot_blocks WHERE slot_date=?").bind(date).all()]);
