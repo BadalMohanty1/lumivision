@@ -876,7 +876,7 @@ async function handleRequest({request,env}) {
    if(!user||user.role!=="admin")return json({error:"Administrator access required."},403);
    await ensurePhase7(env.DB);
    await ensureAccountStatus(env.DB);
-   const rows=await env.DB.prepare("SELECT l.id,l.action,l.details,l.created_at,a.name AS actor_name,a.email AS actor_email,p.name AS patient_name,p.email AS patient_email FROM patient_audit_logs l LEFT JOIN users a ON a.id=l.actor_user_id LEFT JOIN users p ON p.id=l.target_user_id WHERE l.target_user_id IS NULL OR COALESCE(p.account_status,'active')='active' ORDER BY l.created_at DESC LIMIT 200").all();
+   const rows=await env.DB.prepare("SELECT l.id,l.action,l.details,l.created_at,a.name AS actor_name,a.email AS actor_email,p.name AS patient_name,p.email AS patient_email FROM patient_audit_logs l LEFT JOIN users a ON a.id=l.actor_user_id LEFT JOIN users p ON p.id=l.target_user_id WHERE (l.target_user_id IS NULL OR COALESCE(p.account_status,'active')='active') AND COALESCE(a.account_status,'active')='active' ORDER BY l.created_at DESC LIMIT 200").all();
    return json({logs:rows.results});
   }
   if(path==="/api/admin/retained-audit-logs"&&method==="GET"){
