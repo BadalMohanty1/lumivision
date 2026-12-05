@@ -102,13 +102,62 @@ public class MainActivity extends AppCompatActivity {
     }
     private void showPatientHome(){
         frame("PATIENT HOME");
-        LinearLayout greet=row();greet.setGravity(Gravity.CENTER_VERTICAL);LinearLayout words=column();words.addView(txt("Hello, "+(userName.isEmpty()?"there":userName)+"  👋",23,GREEN,true));words.addView(txt("Your vision care is our priority.",13,MUTED,false));greet.addView(words,new LinearLayout.LayoutParams(0,-2,1));TextView avatar=txt("👤",25,GREEN,true);avatar.setGravity(Gravity.CENTER);avatar.setBackground(bg(0xFFECE1C8,GOLD,50));avatar.setPadding(dp(13),dp(10),dp(13),dp(10));greet.addView(avatar);content.addView(greet);space(content,12);
-        LinearLayout hero=column();hero.setPadding(dp(18),dp(18),dp(18),dp(18));hero.setBackground(bg(GREEN,GOLD,22));hero.addView(txt("COMPREHENSIVE · ACCURATE · PERSONALISED",10,0xFFE8D6A7,true));space(hero,7);hero.addView(txt("Book your\neye check-up",25,WHITE,true));hero.addView(txt("A thoughtful vision assessment by an optometrist.",13,0xFFEAF0E9,false));space(hero,10);TextView go=txt("BOOK APPOINTMENT   →",13,DEEP,true);go.setGravity(Gravity.CENTER);go.setPadding(dp(12),dp(12),dp(12),dp(12));go.setBackground(bg(0xFFE8D6A7,0,12));hero.addView(go);go.setOnClickListener(v->showBooking());card(content,hero,GOLD);
+        LinearLayout greet=row();greet.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout words=column();
+        words.addView(txt("Hello, "+(userName.isEmpty()?"there":userName)+"  👋",23,GREEN,true));
+        words.addView(txt("Your vision care is our priority.",13,MUTED,false));
+        greet.addView(words,new LinearLayout.LayoutParams(0,-2,1));
+        TextView avatar=txt("👤",25,GREEN,true);avatar.setGravity(Gravity.CENTER);
+        avatar.setBackground(bg(0xFFECE1C8,GOLD,50));avatar.setPadding(dp(13),dp(10),dp(13),dp(10));
+        greet.addView(avatar);content.addView(greet);space(content,12);
+
+        LinearLayout hero=column();hero.setPadding(dp(18),dp(16),dp(18),dp(16));
+        hero.setBackground(bg(0xFFFFFEFA,0xFFD8C69D,20));
+        hero.addView(txt("COMPREHENSIVE  ·  ACCURATE  ·  PERSONALISED",10,0xFF94743B,true));
+        space(hero,7);
+        hero.addView(txt("Book your eye check-up",22,GREEN,true));
+        space(hero,4);
+        hero.addView(txt("A thoughtful vision assessment by an optometrist.",14,MUTED,false));
+        space(hero,12);
+        TextView go=txt("BOOK APPOINTMENT   →",14,DEEP,true);go.setGravity(Gravity.CENTER);
+        go.setPadding(dp(12),dp(13),dp(12),dp(13));go.setBackground(bg(0xFFE8D6A7,0,12));
+        hero.addView(go);go.setOnClickListener(v->showBooking());card(content,hero,GOLD);
+
         heading("Your LUMIVISION","Everything you need, close at hand.");
         String[][] tiles={{"▤","My appointments"},{"Rx","Prescriptions & records"},{"◉","Eyewear catalogue"},{"♡","Vision care services"}};
-        for(int i=0;i<tiles.length;i+=2){LinearLayout rr=row();for(int j=i;j<Math.min(i+2,tiles.length);j++){final int ix=j;LinearLayout tile=column();tile.setGravity(Gravity.CENTER);tile.setPadding(dp(9),dp(16),dp(9),dp(16));tile.setBackground(bg(WHITE,0xFFE4D9C4,16));tile.addView(txt(tiles[j][0],23,GREEN,true));TextView label=txt(tiles[j][1],12,INK,true);label.setGravity(Gravity.CENTER);tile.addView(label);LinearLayout.LayoutParams tp=new LinearLayout.LayoutParams(0,-2,1);tp.setMargins(dp(4),0,dp(4),0);rr.addView(tile,tp);tile.setOnClickListener(v->{if(ix==0)loadAppointments(false);else if(ix==1)loadRecords();else if(ix==2)startActivity(new Intent(this,StoreActivity.class));else startActivity(new Intent(this,ClinicInfoActivity.class));});}content.addView(rr);space(content,8);}
-        LinearLayout next=column();next.addView(txt("◷  NEXT APPOINTMENT",14,GREEN,true));TextView status=txt("Loading your appointment…",13,MUTED,false);next.addView(status);card(content,next,0xFFE4D9C4);
-        io.execute(()->{try{JSONObject r=ApiClient.request(this,"/appointments","GET",null);JSONArray a=r.optJSONArray("appointments");runOnUiThread(()->{String upcoming="No upcoming appointment";if(a!=null)for(int i=0;i<a.length();i++){JSONObject ap=a.optJSONObject(i);if(ap!=null&&!"cancelled".equals(ap.optString("status"))){upcoming=ap.optString("preferred_date")+"  ·  "+ap.optString("preferred_time")+"\n"+ap.optString("service")+"  ·  "+ap.optString("status");break;}}status.setText(upcoming);});}catch(Exception e){runOnUiThread(()->status.setText("Appointment information is temporarily unavailable."));}});
+        for(int i=0;i<tiles.length;i+=2){
+            LinearLayout rr=row();
+            for(int j=i;j<Math.min(i+2,tiles.length);j++){
+                final int ix=j;LinearLayout tile=column();tile.setGravity(Gravity.CENTER);
+                tile.setPadding(dp(10),dp(15),dp(10),dp(15));tile.setBackground(bg(WHITE,0xFFE4D9C4,16));
+                TextView symbol=txt(tiles[j][0],22,GREEN,true);symbol.setGravity(Gravity.CENTER);tile.addView(symbol);
+                space(tile,5);TextView label=txt(tiles[j][1],12,INK,true);label.setGravity(Gravity.CENTER);tile.addView(label);
+                LinearLayout.LayoutParams tp=new LinearLayout.LayoutParams(0,-2,1);tp.setMargins(dp(4),0,dp(4),0);
+                rr.addView(tile,tp);
+                tile.setOnClickListener(v->{if(ix==0)loadAppointments(false);else if(ix==1)loadRecords();else if(ix==2)startActivity(new Intent(this,StoreActivity.class));else startActivity(new Intent(this,ClinicInfoActivity.class));});
+            }
+            content.addView(rr);space(content,8);
+        }
+        LinearLayout next=column();next.setPadding(dp(2),0,dp(2),0);
+        next.addView(txt("◷  NEXT APPOINTMENT",14,GREEN,true));
+        space(next,5);TextView status=txt("Loading your appointment…",14,MUTED,false);next.addView(status);
+        card(content,next,0xFFE4D9C4);
+        io.execute(()->{try{
+            JSONObject r=ApiClient.request(this,"/appointments","GET",null);JSONArray a=r.optJSONArray("appointments");
+            runOnUiThread(()->{
+                String upcoming="No upcoming appointment";
+                if(a!=null)for(int i=0;i<a.length();i++){
+                    JSONObject ap=a.optJSONObject(i);
+                    if(ap!=null&&!"cancelled".equalsIgnoreCase(ap.optString("status"))){
+                        String date=ap.optString("preferred_date"),time=ap.optString("preferred_time");
+                        try{Date parsed=new SimpleDateFormat("yyyy-MM-dd",Locale.US).parse(date);if(parsed!=null)date=new SimpleDateFormat("dd MMM yyyy",Locale.US).format(parsed);}catch(Exception ignored){}
+                        try{Date parsed=new SimpleDateFormat("HH:mm",Locale.US).parse(time);if(parsed!=null)time=new SimpleDateFormat("h:mm a",Locale.US).format(parsed);}catch(Exception ignored){}
+                        upcoming=date+"  ·  "+time+"\n"+ap.optString("service")+"  ·  "+ap.optString("status");break;
+                    }
+                }
+                status.setText(upcoming);
+            });
+        }catch(Exception e){runOnUiThread(()->status.setText("Appointment information is temporarily unavailable."));}});
         action("Orders, invoices & rewards",false,()->startActivity(new Intent(this,PatientAccountActivity.class)));
         action("Clinic services, contact & support",false,()->startActivity(new Intent(this,ClinicInfoActivity.class)));
         action("Eyewear catalogue & shopping bag",true,()->startActivity(new Intent(this,StoreActivity.class)));
