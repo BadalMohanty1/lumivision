@@ -75,7 +75,7 @@ public class MainActivity extends AppCompatActivity {
         frame("PASSWORD RECOVERY");heading("Reset your password","We'll email a secure, time-limited reset link if the account exists.");
         EditText email=field("Registered email address",android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS);
         message=txt("",12,0xFFB3261E,false);content.addView(message);
-        action("Send password reset link",true,()->{String value=email.getText().toString().trim();if(value.isEmpty()){setMessage("Enter your registered email address.");return;}JSONObject x=new JSONObject();try{x.put("email",value);}catch(Exception ignored){}setMessage("Requesting reset link…");io.execute(()->{try{JSONObject r=ApiClient.request(this,"/forgot-password","POST",x);runOnUiThread(()->setMessage(r.optString("message","Check your email for password reset instructions.")));}catch(Exception e){runOnUiThread(()->setMessage(e.getMessage()));}});});
+        action("Send password reset link",true,()->{String value=email.getText().toString().trim();if(value.isEmpty()){notice("Enter your registered email address.",true);return;}JSONObject x=new JSONObject();try{x.put("email",value);}catch(Exception ignored){}notice("Requesting reset link…",false);io.execute(()->{try{JSONObject r=ApiClient.request(this,"/forgot-password","POST",x);runOnUiThread(()->notice(r.optString("message","Check your email for password reset instructions."),false));}catch(Exception e){runOnUiThread(()->notice(e.getMessage(),true));}});});
         action("Back to sign in",false,()->showLogin(false));
     }
 
