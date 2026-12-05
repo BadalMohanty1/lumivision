@@ -2,7 +2,7 @@ name: Build LUMIVISION Android app
 on:
   workflow_dispatch:
   push:
-    branches: [main, feature/android-playstore-app]
+    branches: [main, feature/android-playstore-app, feature/admin-patient-registration]
     paths: ['android/**', '.github/workflows/android-app.yml']
 
 permissions:
