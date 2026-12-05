@@ -13,6 +13,8 @@ public final class ApiClient {
         HttpURLConnection c=(HttpURLConnection)new URL(BASE+path).openConnection();
         c.setRequestMethod(method);c.setConnectTimeout(15000);c.setReadTimeout(20000);c.setUseCaches(false);
         c.setRequestProperty("Accept","application/json");
+        // Match the production origin required by the existing same-origin CSRF guard.
+        c.setRequestProperty("Origin","https://lumivision.in");
         String cookie=SessionStore.get(context);if(cookie!=null&&!cookie.isEmpty())c.setRequestProperty("Cookie",cookie);
         if(body!=null){c.setDoOutput(true);c.setRequestProperty("Content-Type","application/json; charset=utf-8");try(OutputStream out=c.getOutputStream()){out.write(body.toString().getBytes(StandardCharsets.UTF_8));}}
         int status=c.getResponseCode();String set=c.getHeaderField("Set-Cookie");
