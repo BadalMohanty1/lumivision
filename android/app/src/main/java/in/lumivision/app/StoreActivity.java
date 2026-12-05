@@ -120,7 +120,7 @@ public class StoreActivity extends AppCompatActivity implements PaymentResultWit
             io.execute(()->{try{JSONObject result=ApiClient.request(this,"/payments/verify","POST",verify);if(!"captured".equals(result.optString("payment_status")))throw new Exception("The server has not confirmed payment capture. Refresh your orders before trying again.");bag.clear();pendingOrderId="";getSharedPreferences("lv_pending_payment",MODE_PRIVATE).edit().remove("order_id").apply();runOnUiThread(()->{updateBagCount();new AlertDialog.Builder(this).setTitle("Payment verified").setMessage("Payment captured and verified by LUMIVISION.\nOrder: "+localId+"\nPayment: "+paymentId).setPositiveButton("View my orders",(d,w)->showOrders()).show();});}catch(Exception e){runOnUiThread(()->toast("Payment callback received, but server verification is not complete: "+e.getMessage()+". Do not pay again until you check your order."));}});
         }catch(Exception e){toast("Payment verification could not be prepared. Do not retry payment until you check your order.");}
     }
-    @Override public void onPaymentError(int code,String response){toast("Payment not confirmed (code "+code+"). Your order remains pending. "+(response==null?"":response));}
+    @Override public void onPaymentError(int code,String response,PaymentData paymentData){toast("Payment not confirmed (code "+code+"). Your order remains pending. "+(response==null?"":response));}
     private EditText entry(String hint,String val){EditText e=new EditText(this);e.setHint(hint);e.setText(val);e.setTextSize(14);e.setPadding(dp(12),dp(8),dp(12),dp(8));return e;}
     private void showOrders(){
         base("My orders");TextView msg=t("Loading order history…",12,MUTED,false);content.addView(msg);
