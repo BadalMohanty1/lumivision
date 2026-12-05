@@ -105,6 +105,7 @@ public class MainActivity extends AppCompatActivity {
         LinearLayout greet=column();greet.addView(txt("Welcome, "+(userName.isEmpty()?"Admin":userName),23,GREEN,true));greet.addView(txt("Clinic operations · LUMIVISION Kakatpur",13,MUTED,false));content.addView(greet);space(content,12);
         LinearLayout hero=column();hero.setPadding(dp(17),dp(18),dp(17),dp(18));hero.setBackground(bg(GREEN,GOLD,20));hero.addView(txt("ADMINISTRATOR WORKSPACE",10,0xFFE8D6A7,true));space(hero,5);hero.addView(txt("Manage care with confidence.",21,WHITE,true));hero.addView(txt("Appointments, patient directory and clinical records.",12,0xFFEAF0E9,false));card(content,hero,GOLD);
         heading("Clinic management","Choose an area to manage.");
+        action("Open complete native admin workspace",true,()->startActivity(new Intent(this,AdminWorkspaceActivity.class)));
         adminTile("▤","Appointments","Review requests and update appointment status",()->loadAppointments(true));
         adminTile("♙","Patient directory","Find patients and open their clinical timeline",()->loadPatients());
         adminTile("Rx","Clinical records","Search a patient and view saved prescriptions",()->loadPatients());
