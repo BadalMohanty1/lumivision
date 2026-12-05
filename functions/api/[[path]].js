@@ -501,6 +501,22 @@ async function handleRequest({request,env}) {
    return json({records});
   }
 
+  if(path==="/api/admin/patients"&&method==="POST"){
+   if(!user||user.role!=="admin")return json({error:"Administrator access required."},403);
+   await ensurePhase7(env.DB);
+   const x=await body(request);
+   const name=String(x?.name||"").trim(),email=String(x?.email||"").trim().toLowerCase(),phone=String(x?.phone||"").trim();
+   if(name.length<2||name.length>100||!validEmail(email)||phone.length>20|| (phone&&!/^[+0-9() -]{7,20}$/.test(phone)))return json({error:"Enter a valid patient name, email and phone number."},400);
+   const existing=await env.DB.prepare("SELECT id FROM users WHERE email=?").bind(email).first();
+   if(existing)return json({error:"An account already exists for this email. Search the patient directory instead."},409);
+   const patientId=id(),salt=id(),temporaryPassword=id()+id(),password=await passwordHash(temporaryPassword,salt);
+   try{
+    await env.DB.prepare("INSERT INTO users(id,email,name,phone,password_hash,password_salt,role) VALUES(?,?,?,?,?,?,'customer')").bind(patientId,email,name,phone||null,password,salt).run();
+   }catch(e){console.error("Admin patient registration failed",e);return json({error:"Patient registration could not be saved. Check whether this email is already registered."},409)}
+   await logPatientAudit(env.DB,user.id,"patient_registered",patientId,"admin_created_account;email="+email);
+   const patient=await env.DB.prepare("SELECT id,email,name,phone,created_at FROM users WHERE id=?").bind(patientId).first();
+   return json({ok:true,patient,temporary_password:temporaryPassword,message:"Patient account created. Share the temporary password securely and ask the patient to change it after signing in."},201);
+  }
   if(path==="/api/admin/patients"&&method==="GET"){
    if(!user||user.role!=="admin")return json({error:"Administrator access required."},403);
    await ensurePhase7(env.DB);
