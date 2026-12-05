@@ -3,8 +3,8 @@
         <item name="colorPrimary">@color/lumivision_green</item>
         <item name="colorPrimaryDark">@color/lumivision_green</item>
         <item name="colorAccent">@color/lumivision_gold</item>
-        <item name="android:fontFamily">sans</item>
-        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:fontFamily">sans-serif</item>
+        <item name="android:windowLightStatusBar">false</item>\n        <item name="android:windowActionModeOverlay">true</item>
         <item name="android:navigationBarColor">@color/lumivision_green</item>
         <item name="android:windowLightNavigationBar">false</item>
     </style>
