@@ -46,14 +46,20 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.13'
-      - name: Build Android App Bundle
+      - name: Build Android App Bundle and APK
         working-directory: android
         env:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-        run: gradle bundleRelease
-      - name: Upload AAB artifact
+        run: gradle bundleRelease assembleRelease
+      - name: Upload signed Android APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: lumivision-android-apk
+          path: android/app/build/outputs/apk/release/*.apk
+          if-no-files-found: error
+      - name: Upload Android App Bundle
         uses: actions/upload-artifact@v4
         with:
           name: lumivision-android-aab
