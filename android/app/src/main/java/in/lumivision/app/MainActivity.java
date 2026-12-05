@@ -123,8 +123,27 @@ public class MainActivity extends AppCompatActivity {
         go.setPadding(dp(12),dp(13),dp(12),dp(13));go.setBackground(bg(0xFFE8D6A7,0,12));
         hero.addView(go);go.setOnClickListener(v->showBooking());card(content,hero,GOLD);
 
+        LinearLayout store=column();store.setPadding(dp(17),dp(16),dp(17),dp(16));
+        store.setBackground(bg(0xFFECE3CF,GOLD,18));
+        LinearLayout storeTop=row();storeTop.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout storeWords=column();
+        storeWords.addView(txt("LUMIVISION OPTICAL STORE",11,0xFF80622F,true));
+        space(storeWords,4);
+        storeWords.addView(txt("Find your perfect eyewear",19,GREEN,true));
+        space(storeWords,3);
+        storeWords.addView(txt("Explore frames and eyewear styles.",13,INK,false));
+        storeTop.addView(storeWords,new LinearLayout.LayoutParams(0,-2,1));
+        TextView storeIcon=txt("◉",34,GREEN,true);storeIcon.setGravity(Gravity.CENTER);
+        storeIcon.setBackground(bg(0xFFFFFCF5,0xFFD8C69D,16));
+        storeIcon.setPadding(dp(13),dp(12),dp(13),dp(12));storeTop.addView(storeIcon);
+        store.addView(storeTop);space(store,12);
+        TextView shop=txt("EXPLORE OPTICAL STORE   →",13,DEEP,true);shop.setGravity(Gravity.CENTER);
+        shop.setPadding(dp(12),dp(13),dp(12),dp(13));shop.setBackground(bg(0xFFE8D6A7,0,12));
+        store.addView(shop);store.setOnClickListener(v->startActivity(new Intent(this,StoreActivity.class)));
+        card(content,store,GOLD);space(content,10);
+
         heading("Your LUMIVISION","Everything you need, close at hand.");
-        String[][] tiles={{"▤","My appointments"},{"Rx","Prescriptions & records"},{"◉","Eyewear catalogue"},{"♡","Vision care services"}};
+        String[][] tiles={{"▤","My appointments"},{"Rx","Prescriptions & records"},{"♡","Vision care services"}};
         for(int i=0;i<tiles.length;i+=2){
             LinearLayout rr=row();
             for(int j=i;j<Math.min(i+2,tiles.length);j++){
@@ -134,7 +153,7 @@ public class MainActivity extends AppCompatActivity {
                 space(tile,5);TextView label=txt(tiles[j][1],12,INK,true);label.setGravity(Gravity.CENTER);tile.addView(label);
                 LinearLayout.LayoutParams tp=new LinearLayout.LayoutParams(0,-2,1);tp.setMargins(dp(4),0,dp(4),0);
                 rr.addView(tile,tp);
-                tile.setOnClickListener(v->{if(ix==0)loadAppointments(false);else if(ix==1)loadRecords();else if(ix==2)startActivity(new Intent(this,StoreActivity.class));else startActivity(new Intent(this,ClinicInfoActivity.class));});
+                tile.setOnClickListener(v->{if(ix==0)loadAppointments(false);else if(ix==1)loadRecords();else startActivity(new Intent(this,ClinicInfoActivity.class));});
             }
             content.addView(rr);space(content,8);
         }
