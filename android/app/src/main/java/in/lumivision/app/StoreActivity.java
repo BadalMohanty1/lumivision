@@ -1,6 +1,10 @@
 package in.lumivision.app;
 
 import android.app.AlertDialog;
+import android.content.Intent;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.net.Uri;
 import android.os.Bundle;
 import android.graphics.Color;
 import android.graphics.Typeface;
@@ -15,8 +19,14 @@ import org.json.*;
 import java.util.*;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.io.InputStream;
+import com.razorpay.Checkout;
+import com.razorpay.PaymentData;
+import com.razorpay.PaymentResultWithDataListener;
 
-public class StoreActivity extends AppCompatActivity {
+public class StoreActivity extends AppCompatActivity implements PaymentResultWithDataListener {
     private final ExecutorService io=Executors.newSingleThreadExecutor();
     private static final int GREEN=Color.rgb(7,55,43),DEEP=Color.rgb(4,39,31),GOLD=Color.rgb(197,158,78),CREAM=Color.rgb(250,246,235),INK=Color.rgb(28,53,44),MUTED=Color.rgb(104,115,105);
     private LinearLayout root,content,footer;
@@ -27,10 +37,10 @@ public class StoreActivity extends AppCompatActivity {
     private final ArrayList<JSONObject> bag=new ArrayList<>();
     private final HashSet<Integer> wishlist=new HashSet<>();
     private String categoryFilter="All";
-    private String userName="",userPhone="";
+    private String userName="",userPhone="",pendingOrderId="";
     private final String[] categories={"All","men","women","kids","sunglasses","accessories"};
 
-    @Override protected void onCreate(Bundle state){super.onCreate(state);getWindow().setStatusBarColor(DEEP);getWindow().setNavigationBarColor(DEEP);loadProfile();showStore();}
+    @Override protected void onCreate(Bundle state){super.onCreate(state);getWindow().setStatusBarColor(DEEP);getWindow().setNavigationBarColor(DEEP);pendingOrderId=getSharedPreferences("lv_pending_payment",MODE_PRIVATE).getString("order_id","");Checkout.preload(getApplicationContext());loadProfile();showStore();}
     private int dp(float x){return (int)(x*getResources().getDisplayMetrics().density);}
     private GradientDrawable bg(int c,int stroke,int radius){GradientDrawable d=new GradientDrawable();d.setColor(c);d.setCornerRadius(dp(radius));if(stroke!=0)d.setStroke(dp(1),stroke);return d;}
     private TextView t(String s,int size,int color,boolean bold){TextView v=new TextView(this);v.setText(s);v.setTextSize(size);v.setTextColor(color);if(bold)v.setTypeface(Typeface.DEFAULT,Typeface.BOLD);v.setPadding(0,dp(3),0,dp(3));return v;}
@@ -57,12 +67,14 @@ public class StoreActivity extends AppCompatActivity {
     private void renderProducts(LinearLayout host){
         host.removeAllViews();String q=search==null?"":search.getText().toString().trim().toLowerCase(Locale.ROOT);int shown=0;
         for(int i=0;i<products.length();i++){JSONObject p=products.optJSONObject(i);if(p==null)continue;String cat=p.optString("category","");if(!"All".equals(categoryFilter)&&!cat.equalsIgnoreCase(categoryFilter))continue;String hay=(p.optString("name","")+" "+p.optString("material","")+" "+p.optString("shape","")+" "+p.optString("description","")).toLowerCase(Locale.ROOT);if(!q.isEmpty()&&!hay.contains(q))continue;shown++;
-            LinearLayout c=col();LinearLayout top=new LinearLayout(this);top.setGravity(Gravity.CENTER_VERTICAL);TextView emblem=t("◉",28,GOLD,true);emblem.setGravity(Gravity.CENTER);emblem.setBackground(bg(0xFFEAF0E8,0xFFD8E2D7,14));emblem.setPadding(dp(16),dp(12),dp(16),dp(12));top.addView(emblem);LinearLayout info=col();info.setPadding(dp(12),0,0,0);info.addView(t(p.optString("name","Frame"),16,GREEN,true));info.addView(t(cap(p.optString("category",""))+"  ·  "+cap(p.optString("shape","")),11,MUTED,false));info.addView(t(p.optString("material",""),11,MUTED,false));top.addView(info,new LinearLayout.LayoutParams(0,-2,1));c.addView(top);
-            c.addView(t("₹"+p.optInt("price")+"   ·   Stock: "+p.optInt("stock"),15,GREEN,true));if(!p.optString("description","").isEmpty())c.addView(t(p.optString("description"),11,MUTED,false));if(!p.optString("colour","").isEmpty())c.addView(t("Colour: "+p.optString("colour"),11,MUTED,false));if(!p.optString("eye_size","").isEmpty())c.addView(t("Size: "+p.optString("eye_size")+" / "+p.optString("bridge_size")+" / "+p.optString("temple_length"),10,MUTED,false));
-            LinearLayout actions=new LinearLayout(this);actions.setOrientation(LinearLayout.HORIZONTAL);int id=p.optInt("id");TextView add=button(p.optInt("stock")>0?"Add to bag":"Out of stock",()->addToBag(p),true);actions.addView(add,new LinearLayout.LayoutParams(0,-2,1));TextView wish=button(wishlist.contains(id)?"♥ Saved":"♡ Save",()->toggleWishlist(id),false);LinearLayout.LayoutParams wp=new LinearLayout.LayoutParams(dp(104),-2);wp.leftMargin=dp(8);actions.addView(wish,wp);c.addView(actions);card(host,c);
+            LinearLayout cardBody=col();String imageUrl=p.optString("image_url","");if(!imageUrl.isEmpty()){ImageView photo=new ImageView(this);photo.setScaleType(ImageView.ScaleType.CENTER_CROP);photo.setBackground(bg(0xFFEAF0E8,0xFFD8E2D7,14));LinearLayout.LayoutParams ip=new LinearLayout.LayoutParams(-1,dp(170));ip.bottomMargin=dp(10);cardBody.addView(photo,ip);loadProductImage(photo,imageUrl);}
+            LinearLayout top=new LinearLayout(this);top.setGravity(Gravity.CENTER_VERTICAL);TextView emblem=t("◉",28,GOLD,true);emblem.setGravity(Gravity.CENTER);emblem.setBackground(bg(0xFFEAF0E8,0xFFD8E2D7,14));emblem.setPadding(dp(16),dp(12),dp(16),dp(12));top.addView(emblem);LinearLayout info=col();info.setPadding(dp(12),0,0,0);info.addView(t(p.optString("name","Frame"),16,GREEN,true));info.addView(t(cap(p.optString("category",""))+"  ·  "+cap(p.optString("shape","")),11,MUTED,false));info.addView(t(p.optString("material",""),11,MUTED,false));top.addView(info,new LinearLayout.LayoutParams(0,-2,1));cardBody.addView(top);
+            cardBody.addView(t("₹"+p.optInt("price")+"   ·   Stock: "+p.optInt("stock"),15,GREEN,true));if(!p.optString("description","").isEmpty())cardBody.addView(t(p.optString("description"),11,MUTED,false));if(!p.optString("colour","").isEmpty())cardBody.addView(t("Colour: "+p.optString("colour"),11,MUTED,false));if(!p.optString("eye_size","").isEmpty())cardBody.addView(t("Size: "+p.optString("eye_size")+" / "+p.optString("bridge_size")+" / "+p.optString("temple_length"),10,MUTED,false));
+            LinearLayout actions=new LinearLayout(this);actions.setOrientation(LinearLayout.HORIZONTAL);int id=p.optInt("id");TextView add=button(p.optInt("stock")>0?"Add to bag":"Out of stock",()->addToBag(p),true);actions.addView(add,new LinearLayout.LayoutParams(0,-2,1));TextView wish=button(wishlist.contains(id)?"♥ Saved":"♡ Save",()->toggleWishlist(id),false);LinearLayout.LayoutParams wp=new LinearLayout.LayoutParams(dp(104),-2);wp.leftMargin=dp(8);actions.addView(wish,wp);cardBody.addView(actions);card(host,cardBody);
         }
         if(shown==0)host.addView(t("No matching eyewear found.",13,MUTED,false));
     }
+    private void loadProductImage(ImageView image,String path){io.execute(()->{HttpURLConnection conn=null;try{String full=path.startsWith("http")?path:"https://lumivision.in"+path;conn=(HttpURLConnection)new URL(full).openConnection();conn.setConnectTimeout(12000);conn.setReadTimeout(15000);conn.setUseCaches(true);conn.setRequestProperty("Accept","image/*");Bitmap bitmap;try(InputStream in=conn.getInputStream()){bitmap=BitmapFactory.decodeStream(in);}if(bitmap!=null)runOnUiThread(()->image.setImageBitmap(bitmap));}catch(Exception ignored){}finally{if(conn!=null)conn.disconnect();}});}
     private String cap(String s){if(s==null||s.isEmpty())return "";return s.substring(0,1).toUpperCase(Locale.ROOT)+s.substring(1);}
     private void addToBag(JSONObject product){if(product.optInt("stock")<1){toast("This item is currently out of stock.");return;}bag.add(product);updateBagCount();toast("Added to your bag.");}
     private void updateBagCount(){if(bagCount!=null)bagCount.setText("BAG "+bag.size());}
@@ -82,16 +94,33 @@ public class StoreActivity extends AppCompatActivity {
     private void checkout(){
         LinearLayout form=col();form.setPadding(dp(8),dp(4),dp(8),dp(4));
         EditText name=entry("Full name",userName),phone=entry("Mobile number",userPhone),address=entry("Complete delivery address","");
-        form.addView(name);form.addView(phone);form.addView(address);Spinner pay=new Spinner(this);pay.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,new String[]{"Cash on Delivery (COD)","Online payment (coming in a later app update)"}));form.addView(pay);
-        new AlertDialog.Builder(this).setTitle("Secure your order").setView(form).setNegativeButton("Cancel",null).setPositiveButton("Place COD order",(d,w)->{
-            if(name.getText().toString().trim().length()<2||phone.getText().toString().trim().length()<10||address.getText().toString().trim().length()<8){toast("Enter your full name, phone number and delivery address.");return;}
-            if(pay.getSelectedItemPosition()==1){toast("Online payment is not enabled in this native build. Use COD or the website checkout.");return;}
-            JSONArray items=new JSONArray();try{for(JSONObject p:bag){JSONObject item=new JSONObject();item.put("id",p.optInt("id"));items.put(item);}}catch(JSONException ex){toast("Could not prepare the order. Please retry.");return;}
-            JSONObject meta=new JSONObject();try{meta.put("type","lumivision_checkout");meta.put("payment_method","COD");meta.put("payment_status","cash_on_delivery");meta.put("customer_name",name.getText().toString().trim());meta.put("customer_phone",phone.getText().toString().trim());meta.put("delivery_address",address.getText().toString().trim());}catch(Exception ignored){}
-            JSONObject payload=new JSONObject();try{payload.put("items",items);payload.put("notes",meta.toString());}catch(Exception ignored){}
-            io.execute(()->{try{JSONObject result=ApiClient.request(this,"/orders","POST",payload);bag.clear();runOnUiThread(()->{updateBagCount();new AlertDialog.Builder(this).setTitle("Order request received").setMessage("Order reference: "+result.optString("id")+"\nAmount: ₹"+result.optInt("total")+"\nStatus: placed\n\nLUMIVISION will confirm stock, final price and delivery availability.").setPositiveButton("View my orders",(x,y)->showOrders()).show();});}catch(Exception e){runOnUiThread(()->toast(e.getMessage()));}});
+        form.addView(name);form.addView(phone);form.addView(address);Spinner pay=new Spinner(this);pay.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,new String[]{"Cash on Delivery (COD)","Pay online with Razorpay (UPI / Cards / Net Banking)"}));form.addView(pay);
+        new AlertDialog.Builder(this).setTitle("Secure your order").setView(form).setNegativeButton("Cancel",null).setPositiveButton("Continue",(d,w)->{
+            String fullName=name.getText().toString().trim(),mobile=phone.getText().toString().trim(),delivery=address.getText().toString().trim();
+            if(fullName.length()<2||mobile.length()<10||delivery.length()<8){toast("Enter your full name, phone number and delivery address.");return;}
+            placeOrder(pay.getSelectedItemPosition()==1?"RAZORPAY":"COD",fullName,mobile,delivery);
         }).show();
     }
+    private void placeOrder(String method,String fullName,String mobile,String delivery){
+        if(method.equals("RAZORPAY")&&!pendingOrderId.isEmpty()){requestRazorpayCheckout(pendingOrderId);return;}
+        JSONArray items=new JSONArray();try{for(JSONObject p:bag){JSONObject item=new JSONObject();item.put("id",p.optInt("id"));items.put(item);}}catch(JSONException ex){toast("Could not prepare the order. Please retry.");return;}
+        JSONObject meta=new JSONObject();try{meta.put("type","lumivision_checkout");meta.put("payment_method",method);meta.put("payment_status",method.equals("RAZORPAY")?"created":"cash_on_delivery");meta.put("customer_name",fullName);meta.put("customer_phone",mobile);meta.put("delivery_address",delivery);}catch(Exception ignored){}
+        JSONObject payload=new JSONObject();try{payload.put("items",items);payload.put("notes",meta.toString());}catch(Exception ignored){}
+        io.execute(()->{try{JSONObject result=ApiClient.request(this,"/orders","POST",payload);String localId=result.optString("id");if(method.equals("COD")){bag.clear();runOnUiThread(()->{updateBagCount();new AlertDialog.Builder(this).setTitle("Order request received").setMessage("Order reference: "+localId+"\nAmount: ₹"+result.optInt("total")+"\nStatus: placed\n\nLUMIVISION will confirm stock, final price and delivery availability.").setPositiveButton("View my orders",(x,y)->showOrders()).show();});}else{pendingOrderId=localId;getSharedPreferences("lv_pending_payment",MODE_PRIVATE).edit().putString("order_id",localId).apply();requestRazorpayCheckout(localId);}}catch(Exception e){runOnUiThread(()->toast(e.getMessage()));}});
+    }
+    private void requestRazorpayCheckout(String localId){
+        io.execute(()->{try{JSONObject payment=ApiClient.request(this,"/payments/create","POST",new JSONObject().put("order_id",localId));runOnUiThread(()->openRazorpay(payment));}catch(Exception e){runOnUiThread(()->toast(e.getMessage()));}});
+    }
+    private void openRazorpay(JSONObject payment){
+        try{Checkout checkout=new Checkout();checkout.setKeyID(payment.optString("key_id"));JSONObject options=new JSONObject();options.put("name","LUMIVISION Eye & Vision Care");options.put("description","Eyewear order "+payment.optString("local_order_id"));options.put("order_id",payment.optString("razorpay_order_id"));options.put("currency",payment.optString("currency","INR"));options.put("amount",String.valueOf(payment.optLong("amount")));options.put("image","https://lumivision.in/favicon.ico");options.put("theme.color","#174E49");JSONObject prefill=payment.optJSONObject("prefill");if(prefill!=null){options.put("prefill.email",prefill.optString("email",""));options.put("prefill.contact",prefill.optString("contact",""));options.put("prefill.name",prefill.optString("name",""));}checkout.open(this,options);}catch(Exception e){toast("Could not open Razorpay checkout: "+e.getMessage());}
+    }
+    @Override public void onPaymentSuccess(String paymentId,PaymentData paymentData){
+        String localId=pendingOrderId;if(localId.isEmpty())localId=getSharedPreferences("lv_pending_payment",MODE_PRIVATE).getString("order_id","");
+        try{JSONObject verify=new JSONObject();verify.put("order_id",localId);verify.put("razorpay_payment_id",paymentId);verify.put("razorpay_order_id",paymentData==null?"":paymentData.getOrderId());verify.put("razorpay_signature",paymentData==null?"":paymentData.getSignature());
+            io.execute(()->{try{JSONObject result=ApiClient.request(this,"/payments/verify","POST",verify);if(!"captured".equals(result.optString("payment_status")))throw new Exception("The server has not confirmed payment capture. Refresh your orders before trying again.");bag.clear();pendingOrderId="";getSharedPreferences("lv_pending_payment",MODE_PRIVATE).edit().remove("order_id").apply();runOnUiThread(()->{updateBagCount();new AlertDialog.Builder(this).setTitle("Payment verified").setMessage("Payment captured and verified by LUMIVISION.\nOrder: "+localId+"\nPayment: "+paymentId).setPositiveButton("View my orders",(d,w)->showOrders()).show();});}catch(Exception e){runOnUiThread(()->toast("Payment callback received, but server verification is not complete: "+e.getMessage()+". Do not pay again until you check your order."));}});
+        }catch(Exception e){toast("Payment verification could not be prepared. Do not retry payment until you check your order.");}
+    }
+    @Override public void onPaymentError(int code,String response){toast("Payment not confirmed (code "+code+"). Your order remains pending. "+(response==null?"":response));}
     private EditText entry(String hint,String val){EditText e=new EditText(this);e.setHint(hint);e.setText(val);e.setTextSize(14);e.setPadding(dp(12),dp(8),dp(12),dp(8));return e;}
     private void showOrders(){
         base("My orders");TextView msg=t("Loading order history…",12,MUTED,false);content.addView(msg);

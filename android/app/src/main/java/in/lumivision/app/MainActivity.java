@@ -2,6 +2,7 @@ package in.lumivision.app;
 
 import android.app.*;
 import android.content.Intent;
+import android.net.Uri;
 import android.os.Bundle;
 import android.graphics.Color;
 import android.graphics.Typeface;
@@ -25,6 +26,8 @@ public class MainActivity extends AppCompatActivity {
     private TextView message;
     private String selectedDate=new SimpleDateFormat("yyyy-MM-dd",Locale.US).format(new Date());
     private JSONArray latestAppointments=new JSONArray();
+    private java.util.List<String> pendingPdfLines=new java.util.ArrayList<>();
+    private String pendingPdfTitle="Clinical-record";
 
     @Override public void onCreate(Bundle b){super.onCreate(b);getWindow().setStatusBarColor(DEEP);getWindow().setNavigationBarColor(DEEP);restoreSession();}
     private int dp(float v){return (int)(v*getResources().getDisplayMetrics().density);}
@@ -169,8 +172,12 @@ public class MainActivity extends AppCompatActivity {
     private void renderRecords(JSONArray a,boolean admin){
         content.removeAllViews();heading(admin?"Patient clinical records":"Prescriptions & records","Clinical information returned by the existing secure records service.");
         if(a==null||a.length()==0)content.addView(txt("No clinical records are available yet.",14,MUTED,false));
-        else for(int i=0;i<a.length();i++){JSONObject rec=a.optJSONObject(i);if(rec==null)continue;LinearLayout c=column();c.addView(txt(rec.optString("record_type","Clinical record").replace("_"," ").toUpperCase(Locale.ROOT),14,GREEN,true));c.addView(txt("Date: "+rec.optString("record_date",""),12,MUTED,false));c.addView(txt("OD: "+rec.optString("od_sph","—")+" / "+rec.optString("od_cyl","—")+" × "+rec.optString("od_axis","—"),12,INK,false));c.addView(txt("OS: "+rec.optString("os_sph","—")+" / "+rec.optString("os_cyl","—")+" × "+rec.optString("os_axis","—"),12,INK,false));c.addView(txt("Assessment: "+rec.optString("assessment","—"),12,MUTED,false));c.addView(txt("Plan: "+rec.optString("plan","—"),12,MUTED,false));card(content,c,0xFFE4D9C4);}
+        else for(int i=0;i<a.length();i++){JSONObject rec=a.optJSONObject(i);if(rec==null)continue;LinearLayout cardBody=column();cardBody.addView(txt(rec.optString("record_type","Clinical record").replace("_"," ").toUpperCase(Locale.ROOT),14,GREEN,true));cardBody.addView(txt("Date: "+rec.optString("record_date",""),12,MUTED,false));cardBody.addView(txt("OD: "+rec.optString("od_sph","—")+" / "+rec.optString("od_cyl","—")+" × "+rec.optString("od_axis","—"),12,INK,false));cardBody.addView(txt("OS: "+rec.optString("os_sph","—")+" / "+rec.optString("os_cyl","—")+" × "+rec.optString("os_axis","—"),12,INK,false));cardBody.addView(txt("ADD: "+rec.optString("add","—")+" · PD: "+rec.optString("pd","—"),11,MUTED,false));cardBody.addView(txt("VA OD/OS: "+rec.optString("visual_acuity_od","—")+" / "+rec.optString("visual_acuity_os","—")+" · IOP: "+rec.optString("iop_od","—")+" / "+rec.optString("iop_os","—"),11,MUTED,false));cardBody.addView(txt("Assessment: "+rec.optString("assessment","—"),12,MUTED,false));cardBody.addView(txt("Plan: "+rec.optString("plan","—"),12,MUTED,false));TextView export=txt("SAVE PRESCRIPTION / EXAM PDF  ↓",11,GREEN,true);export.setPadding(dp(8),dp(9),dp(8),dp(9));export.setBackground(bg(0xFFF8F3E7,GOLD,10));cardBody.addView(export);export.setOnClickListener(v->exportClinicalRecord(rec));card(content,cardBody,0xFFE4D9C4);}
     }
+    private void exportClinicalRecord(JSONObject rec){
+        java.util.ArrayList<String> lines=new java.util.ArrayList<>();lines.add("Record type: "+rec.optString("record_type"));lines.add("Examination date: "+rec.optString("record_date"));lines.add("Practitioner: "+rec.optString("practitioner_name",""));lines.add("Registration: "+rec.optString("practitioner_registration",""));lines.add("");lines.add("SPECTACLE PRESCRIPTION");lines.add("OD: SPH "+rec.optString("od_sph")+" | CYL "+rec.optString("od_cyl")+" | AXIS "+rec.optString("od_axis"));lines.add("OS: SPH "+rec.optString("os_sph")+" | CYL "+rec.optString("os_cyl")+" | AXIS "+rec.optString("os_axis"));lines.add("ADD: "+rec.optString("add")+" | PD: "+rec.optString("pd"));lines.add("");lines.add("VISUAL ACUITY / IOP");lines.add("VA OD/OS: "+rec.optString("visual_acuity_od")+" / "+rec.optString("visual_acuity_os"));lines.add("IOP OD/OS: "+rec.optString("iop_od")+" / "+rec.optString("iop_os"));lines.add("");lines.add("ANTERIOR SEGMENT: "+rec.optString("anterior_segment"));lines.add("POSTERIOR SEGMENT: "+rec.optString("posterior_segment"));lines.add("ASSESSMENT: "+rec.optString("assessment"));lines.add("PLAN: "+rec.optString("plan"));lines.add("REFERRAL: "+rec.optString("referral"));lines.add("CLINICAL NOTES: "+rec.optString("clinical_notes"));pendingPdfTitle="LUMIVISION-"+rec.optString("record_type")+"-"+rec.optString("record_date");pendingPdfLines=lines;Intent save=new Intent(Intent.ACTION_CREATE_DOCUMENT);save.addCategory(Intent.CATEGORY_OPENABLE);save.setType("application/pdf");save.putExtra(Intent.EXTRA_TITLE,pendingPdfTitle.replaceAll("[^A-Za-z0-9._-]","_")+".pdf");startActivityForResult(save,903);
+    }
+    @Override protected void onActivityResult(int requestCode,int resultCode,Intent data){super.onActivityResult(requestCode,resultCode,data);if(requestCode==903&&resultCode==RESULT_OK&&data!=null&&data.getData()!=null){Uri uri=data.getData();io.execute(()->{try{ClinicPdf.write(this,uri,pendingPdfTitle,pendingPdfLines);runOnUiThread(()->dialogError("PDF saved successfully."));}catch(Exception e){runOnUiThread(()->dialogError(e.getMessage()));}});}}
     private void loadPatients(){
         frame("PATIENT DIRECTORY");heading("Patient directory","Search existing patient accounts. Patient records remain in the clinic database.");
         EditText search=field("Search by name, email or phone",android.text.InputType.TYPE_CLASS_TEXT);action("Search patients",true,()->fetchPatients(search.getText().toString().trim()));fetchPatients("");
