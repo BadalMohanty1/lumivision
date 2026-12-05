@@ -24,7 +24,8 @@ public class MainActivity extends AppCompatActivity {
     private String selectedDate=new SimpleDateFormat("yyyy-MM-dd",Locale.US).format(new Date());
     private JSONArray slots=new JSONArray();
 
-    @Override public void onCreate(Bundle b){super.onCreate(b);getWindow().setStatusBarColor(GREEN);getWindow().setNavigationBarColor(GREEN);getWindow().getDecorView().setSystemUiVisibility(0);showWelcome();}
+    @Override public void onCreate(Bundle b){super.onCreate(b);getWindow().setStatusBarColor(GREEN);getWindow().setNavigationBarColor(GREEN);getWindow().getDecorView().setSystemUiVisibility(0);restoreSession();}
+    private void restoreSession(){if(SessionStore.get(this)==null){showWelcome();return;}io.execute(()->{try{JSONObject r=ApiClient.request(this,"/me","GET",null);JSONObject u=r.optJSONObject("user");if(u==null)throw new Exception("Session expired");userName=u.optString("name","");userEmail=u.optString("email","");userPhone=u.optString("phone","");role=u.optString("role","customer");runOnUiThread(()->showDashboard());}catch(Exception e){SessionStore.clear(this);runOnUiThread(()->showWelcome());}});}
     private GradientDrawable shape(int color,int stroke){GradientDrawable d=new GradientDrawable();d.setColor(color);d.setCornerRadius(dp(14));if(stroke!=0)d.setStroke(dp(1),stroke);return d;}
     private int dp(float v){return (int)(v*getResources().getDisplayMetrics().density);}
     private TextView text(String s,int size,int color,boolean bold){TextView t=new TextView(this);t.setText(s);t.setTextSize(size);t.setTextColor(color);if(bold)t.setTypeface(Typeface.DEFAULT,Typeface.BOLD);t.setPadding(0,dp(4),0,dp(4));return t;}
