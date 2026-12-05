@@ -1,30 +1,63 @@
-# LUMIVISION Android app — Google Play release
+# LUMIVISION Native Android App
 
-This Android project is a Trusted Web Activity (TWA) shell for the official LUMIVISION website. It keeps the website and Cloudflare Pages Functions/D1 backend as the single source of truth. Patient and administrator authentication remain on the existing website; the Android app does not create a second patient database.
+The Android project is a native Android application for LUMIVISION Eye & Vision Care. It connects to the existing production website API at `https://lumivision.in/api` and uses the existing Cloudflare Pages Functions and D1 database as the single source of truth. The Android app does not create a second patient database.
 
 ## App identity
 - Display name: LUMIVISION
 - Android application ID: `in.lumivision.app`
-- Website origin: `https://lumivision.in`
+- Website/API origin: `https://lumivision.in`
 - Minimum Android: API 23
-- Target Android: API 36 (Google Play requirement for new apps from 31 August 2026)
+- Target Android: API 36
+- Current native feature build: version 2.2.0 / version code 5 (the latest CI build may contain a newer development revision)
 
-## Required before Play Store publication
-1. Deploy the PWA manifest, service worker and icon files to the production website.
-2. Build a signed release AAB using a private upload key. Never commit the keystore or passwords.
-3. Add the SHA-256 fingerprint of the Play App Signing certificate (and upload certificate where required) to `https://lumivision.in/.well-known/assetlinks.json`. The Digital Asset Links statement must use package name `in.lumivision.app` and relation `delegate_permission/common.handle_all_urls`.
-4. Verify the TWA association with Google's Digital Asset Links verification tool. Without a valid association, Chrome displays browser UI rather than a verified full-screen TWA.
-5. Test sign-up, sign-in, patient appointments, admin login, calendar, WhatsApp/call links, external links, offline fallback and Android back navigation on real devices.
-6. Complete Play Console app content, privacy policy, Data safety, healthcare declarations where applicable, screenshots, icon, feature graphic and store listing. A website wrapper alone is not a guarantee of Play approval; the app must meet Play's functionality and user-experience policies.
+## Native modules implemented on the development branch
 
-## Signing
-The workflow creates an unsigned AAB until all four GitHub Actions repository secrets are configured. To enable signing:
-1. On a trusted computer, generate an upload key with: keytool -genkeypair -v -keystore lumivision-upload.jks -alias lumivision-upload -keyalg RSA -keysize 4096 -validity 10000 -storetype JKS.
-2. Back up the keystore and passwords in a password manager. Never commit the keystore or send it in chat.
-3. Convert the keystore to Base64 and add these repository secrets under GitHub → Settings → Secrets and variables → Actions: ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, and ANDROID_KEY_PASSWORD.
-4. Run the Android workflow again. When all four secrets exist, the release AAB is signed; otherwise it remains an unsigned build artifact.
-5. After creating the Play Console app and enrolling in Play App Signing, copy the App signing key certificate SHA-256 from Play Console → App integrity into the website's Digital Asset Links statement. The upload certificate fingerprint is not a substitute for the Play app-signing certificate on production installs.
-6. Keep a secure offline backup of the upload keystore. Losing it can prevent future app updates unless you use the Play Console upload-key reset process.
+### Patient app
+- Patient registration, patient sign-in and separate administrator sign-in.
+- Session persistence encrypted with Android Keystore.
+- Patient dashboard and profile name/phone updates.
+- Password change and secure reset-link request.
+- Eye check-up booking, date selection and live time-slot availability using the existing API.
+- Patient appointment history.
+- Patient clinical records and prescription viewer.
+- Invoice history and LUMIVISION Rewards membership/points history.
+- Native eyewear catalogue with search, category filter, wishlist, shopping bag and order history.
+- COD order placement through the existing `/api/orders` endpoint.
+- Clinic service information, phone/WhatsApp contact, map directions, newsletter subscription and customer support chat.
+- Privacy, terms, shipping and returns links to the published website.
+- The AI assistant currently opens the existing website assistant; it is not yet a fully native AI module.
 
-## Privacy and caching
-The service worker uses network-first navigation and deliberately does not cache API, account, appointment, admin or patient responses. The app requires an internet connection for secure account and appointment access; the offline page contains no patient data.
+### Clinic administrator
+- Separate admin-only dashboard and role-checked workspace.
+- Appointment list, status changes, rescheduling, confirmation email action and blocked clinic slots.
+- Patient directory, patient timeline and encrypted clinical-record entry.
+- Patient consent recording.
+- Optical product create/edit/deactivate.
+- Supplier management and stock movement ledger.
+- Optical order status and fulfilment management.
+- Invoice creation and payment recording.
+- Analytics, appointment health, notification history/send, customer support inbox, follow-up list, audit log, security events and backup history.
+
+## Existing backend and data protection
+- Do not create or migrate to a new patient database.
+- Do not modify production D1 schema from the Android app.
+- Existing API session cookie is stored encrypted by Android Keystore.
+- API requests include the production Origin header expected by the existing same-origin write guard.
+- Clinical records continue to be encrypted and decrypted by the existing server-side `PATIENT_RECORDS_KEY`; the mobile app does not receive that key.
+- Admin-only screens are shown only to an authenticated user whose server-returned role is `admin`. The API remains the authorization boundary.
+- The native build branch must not be merged/deployed without user approval and acceptance testing.
+
+## Known feature-parity work still pending
+- Native Razorpay SDK integration and server-verified online payment flow. COD ordering is available; the native app must not mark an online payment as paid without server verification. The existing website checkout remains available for online payment.
+- Native product-image upload and full-resolution catalogue image display.
+- Full month/week visual appointment calendar.
+- Native rendering/export of invoice and prescription PDFs.
+- Native account-deletion flow and related in-app privacy controls (the existing website remains available for account deletion).
+- A fully native AI assistant; the current entry opens the website assistant.
+- End-to-end regression tests on real Android devices for every patient/admin workflow and all permission boundaries.
+
+## CI build
+GitHub Actions workflow: `.github/workflows/android-app.yml`.
+It builds a signed APK artifact `lumivision-android-apk` and an AAB artifact `lumivision-android-aab` when the signing secrets are configured.
+
+Never commit or expose the Android keystore, passwords or signing secrets. Keep a secure backup of the release keystore. A development artifact is not a production release until device testing and release approval are complete.
