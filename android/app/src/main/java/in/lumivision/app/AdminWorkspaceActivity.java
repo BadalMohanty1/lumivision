@@ -99,7 +99,7 @@ public class AdminWorkspaceActivity extends AppCompatActivity {
      JSONObject p=r.optJSONObject("patient");
      String patientId=p==null?"":p.optString("id","");
      String temp=r.optString("temporary_password","");
-     new AlertDialog.Builder(this).setTitle("Patient registered successfully").setMessage("Patient: "+n+"\\nPatient ID: "+patientId+"\\nTemporary password: "+temp+"\\n\\nShare this password securely. The patient should change it after signing in.").setPositiveButton("Done",(dd,ww)->patients()).setCancelable(false).show();
+     new AlertDialog.Builder(this).setTitle("Patient registered successfully").setMessage("Patient: "+n+"\nPatient ID: "+patientId+"\nTemporary password: "+temp+"\n\nShare this password securely. The patient should change it after signing in.").setPositiveButton("Done",(dd,ww)->patients()).setCancelable(false).show();
     });
    }catch(Exception ex){dialog(ex.getMessage());}
   }).show();
