@@ -20,7 +20,7 @@ public class MainActivity extends AppCompatActivity {
     private final ExecutorService io=Executors.newSingleThreadExecutor();
     private LinearLayout root,content,header,footer;
     private String role="customer",userName="",userEmail="",userPhone="",selectedPatientEmail="";
-    private static final int GREEN=Color.rgb(7,55,43),DEEP=Color.rgb(4,39,31),GOLD=Color.rgb(197,158,78),CREAM=Color.rgb(250,246,235),INK=Color.rgb(28,53,44),MUTED=Color.rgb(104,115,105),WHITE=Color.WHITE;
+    private static final int GREEN=Color.rgb(7,61,53),DEEP=Color.rgb(4,43,38),GOLD=Color.rgb(198,166,107),CREAM=Color.rgb(248,250,247),INK=Color.rgb(28,53,44),MUTED=Color.rgb(104,115,105),WHITE=Color.WHITE;
     private EditText emailField,passwordField,nameField,phoneField,ageField,notesField;
     private Spinner genderSpinner,serviceSpinner,timeSpinner;
     private TextView message;
@@ -40,19 +40,19 @@ public class MainActivity extends AppCompatActivity {
     private void applyUser(JSONObject u){userName=u.optString("name","");userEmail=u.optString("email","");userPhone=u.optString("phone","");role=u.optString("role","customer");}
     private void frame(String section){
         root=column();root.setBackgroundColor(CREAM);setContentView(root);
-        header=column();header.setPadding(dp(20),dp(14),dp(20),dp(15));header.setBackground(bg(DEEP,0,0));root.addView(header);
-        LinearLayout brand=row();TextView eye=txt("◉",25,GOLD,true);brand.addView(eye);TextView word=txt(" LUMIVISION",20,GOLD,true);word.setLetterSpacing(.13f);brand.addView(word);header.addView(brand);
-        TextView sub=txt("EYE & VISION CARE  ·  KAKATPUR, ODISHA",10,WHITE,true);sub.setLetterSpacing(.08f);header.addView(sub);
+        header=column();header.setPadding(dp(22),dp(20),dp(22),dp(19));header.setBackground(bg(DEEP,0,0));root.addView(header);
+        LinearLayout brand=row();TextView eye=txt("◉",27,GOLD,true);eye.setGravity(Gravity.CENTER);eye.setBackground(bg(0xFF174F45,GOLD,40));eye.setPadding(dp(9),dp(5),dp(9),dp(5));brand.addView(eye);TextView word=txt(" LUMIVISION",21,GOLD,true);word.setLetterSpacing(.16f);brand.addView(word);header.addView(brand);
+        space(header,3);TextView sub=txt("EYE & VISION CARE  ·  KAKATPUR, ODISHA",10,0xFFE7EEE9,true);sub.setLetterSpacing(.10f);header.addView(sub);
         if(section!=null){space(header,6);header.addView(txt(section.toUpperCase(Locale.ROOT),11,0xFFE8D6A7,true));}
         ScrollView sc=new ScrollView(this);sc.setFillViewport(false);root.addView(sc,new LinearLayout.LayoutParams(-1,0,1));
         content=column();content.setPadding(dp(18),dp(18),dp(18),dp(24));sc.addView(content);
-        footer=row();footer.setPadding(dp(4),dp(8),dp(4),dp(8));footer.setBackgroundColor(DEEP);root.addView(footer,new LinearLayout.LayoutParams(-1,-2));
+        footer=row();footer.setPadding(dp(6),dp(7),dp(6),dp(7));footer.setBackground(bg(DEEP,0,0));root.addView(footer,new LinearLayout.LayoutParams(-1,-2));
         addNav();
     }
     private void addNav(){
         String[] labels=role.equals("admin")?new String[]{"⌂\nHome","▤\nAppointments","♙\nPatients","☻\nProfile"}:new String[]{"⌂\nHome","▤\nAppointments","Rx\nRecords","☻\nProfile"};
         Runnable[] actions=role.equals("admin")?new Runnable[]{()->showDashboard(),()->loadAppointments(true),()->loadPatients(),()->showProfile()}:new Runnable[]{()->showDashboard(),()->loadAppointments(false),()->loadRecords(),()->showProfile()};
-        for(int i=0;i<labels.length;i++){final int ix=i;TextView n=txt(labels[i],11,0xFFF8EAC8,true);n.setGravity(Gravity.CENTER);n.setPadding(dp(4),dp(5),dp(4),dp(5));footer.addView(n,new LinearLayout.LayoutParams(0,-2,1));n.setOnClickListener(v->actions[ix].run());}
+        for(int i=0;i<labels.length;i++){final int ix=i;TextView n=txt(labels[i],10,0xFFF1E8D5,true);n.setGravity(Gravity.CENTER);n.setLineSpacing(dp(2),1f);n.setPadding(dp(3),dp(8),dp(3),dp(8));footer.addView(n,new LinearLayout.LayoutParams(0,-2,1));n.setOnClickListener(v->actions[ix].run());}
     }
     private void heading(String title,String desc){content.addView(txt(title,25,GREEN,true));if(desc!=null)content.addView(txt(desc,13,MUTED,false));space(content,12);}
     private void card(LinearLayout parent,LinearLayout inside,int stroke){inside.setPadding(dp(14),dp(13),dp(14),dp(13));inside.setBackground(bg(WHITE,stroke,18));LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,-2);p.bottomMargin=dp(12);parent.addView(inside,p);}
