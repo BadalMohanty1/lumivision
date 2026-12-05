@@ -5,7 +5,7 @@ def releaseKeystorePath = System.getenv("ANDROID_KEYSTORE_PATH")
 android {
     namespace 'in.lumivision.app'
     compileSdk 36
-    defaultConfig { applicationId 'in.lumivision.app'; minSdk 23; targetSdk 36; versionCode 3; versionName '2.0.1' }
+    defaultConfig { applicationId 'in.lumivision.app'; minSdk 23; targetSdk 36; versionCode 4; versionName '2.1.0' }
     signingConfigs { release { if (releaseKeystorePath != null && !releaseKeystorePath.isEmpty()) { storeFile file(releaseKeystorePath); storePassword System.getenv("ANDROID_KEYSTORE_PASSWORD"); keyAlias System.getenv("ANDROID_KEY_ALIAS"); keyPassword System.getenv("ANDROID_KEY_PASSWORD") } } }
     buildTypes { release { minifyEnabled false; if (releaseKeystorePath != null && !releaseKeystorePath.isEmpty()) signingConfig signingConfigs.release } }
     compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
