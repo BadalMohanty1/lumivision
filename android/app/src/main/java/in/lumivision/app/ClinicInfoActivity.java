@@ -17,7 +17,7 @@ import java.util.concurrent.Executors;
 
 public class ClinicInfoActivity extends AppCompatActivity {
  private final ExecutorService io=Executors.newSingleThreadExecutor();
- private static final int GREEN=Color.rgb(7,55,43),DEEP=Color.rgb(4,39,31),GOLD=Color.rgb(197,158,78),CREAM=Color.rgb(250,246,235),INK=Color.rgb(28,53,44),MUTED=Color.rgb(104,115,105);
+ private static final int GREEN=Color.rgb(7,61,53),DEEP=Color.rgb(4,43,38),GOLD=Color.rgb(198,166,107),CREAM=Color.rgb(248,250,247),INK=Color.rgb(28,53,44),MUTED=Color.rgb(104,115,105);
  private LinearLayout content;private EditText chatReply;private String chatId="",supportToken="",customerName="",customerPhone="";
  @Override protected void onCreate(Bundle b){super.onCreate(b);getWindow().setStatusBarColor(DEEP);getWindow().setNavigationBarColor(DEEP);loadAccount();showHome();}
  private int dp(float x){return (int)(x*getResources().getDisplayMetrics().density);}
