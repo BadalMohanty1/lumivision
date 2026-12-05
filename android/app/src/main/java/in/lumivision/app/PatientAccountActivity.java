@@ -26,8 +26,17 @@ public class PatientAccountActivity extends AppCompatActivity {
  private void btn(String text,Runnable r){TextView b=t(text,13,GREEN,true);b.setGravity(Gravity.CENTER);b.setPadding(dp(12),dp(12),dp(12),dp(12));b.setBackground(bg(0xFFF8F3E7,GOLD));b.setOnClickListener(v->r.run());LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,-2);p.bottomMargin=dp(9);content.addView(b,p);}
  private void showHome(){
   frame("MY ACCOUNT");content.addView(t("Your LUMIVISION account",23,GREEN,true));content.addView(t("Invoices, rewards and saved eyewear are connected to your existing clinic account.",12,MUTED,false));
-  btn("MY INVOICES & RECEIPTS",()->loadInvoices());btn("LUMIVISION REWARDS",()->loadLoyalty());btn("MY SAVED EYEWEAR",()->startActivity(new android.content.Intent(this,StoreActivity.class)));
+  btn("MY INVOICES & RECEIPTS",()->loadInvoices());btn("LUMIVISION REWARDS",()->loadLoyalty());btn("MY SAVED EYEWEAR",()->startActivity(new android.content.Intent(this,StoreActivity.class)));btn("CHANGE PASSWORD",()->changePassword());
  }
+
+ private void changePassword(){
+  frame("CHANGE PASSWORD");content.addView(t("Update your account password",21,GREEN,true));
+  EditText current=field("Current password"),next=field("New password (10 characters minimum)"),confirm=field("Confirm new password");current.setInputType(129);next.setInputType(129);confirm.setInputType(129);
+  btn("UPDATE PASSWORD",()->{String a=current.getText().toString(),b=next.getText().toString(),c=confirm.getText().toString();if(b.length()<10||!b.equals(c)){dialog("New passwords must match and contain at least 10 characters.");return;}try{JSONObject x=new JSONObject().put("current_password",a).put("new_password",b);io.execute(()->{try{ApiClient.request(this,"/change-password","POST",x);runOnUiThread(()->dialog("Password changed successfully."));}catch(Exception e){runOnUiThread(()->dialog(e.getMessage()));}});}catch(Exception e){dialog(e.getMessage());}},true);
+ }
+ private EditText field(String hint){EditText e=new EditText(this);e.setSingleLine(true);e.setHint(hint);e.setTextSize(14);e.setPadding(dp(12),dp(9),dp(12),dp(9));e.setBackground(bg(Color.WHITE,0xFFE4D9C4));content.addView(e);return e;}
+ private void dialog(String s){new AlertDialog.Builder(this).setTitle("LUMIVISION").setMessage(s).setPositiveButton("OK",null).show();}
+
  private void loadInvoices(){
   frame("MY INVOICES");content.addView(t("Invoices & receipts",22,GREEN,true));status=t("Loading invoices…",12,MUTED,false);content.addView(status);
   io.execute(()->{try{JSONObject r=ApiClient.request(this,"/billing/invoices","GET",null);JSONArray a=r.optJSONArray("invoices");runOnUiThread(()->{content.removeView(status);if(a==null||a.length()==0){content.addView(t("No invoices are available yet.",13,MUTED,false));return;}for(int i=0;i<a.length();i++){JSONObject x=a.optJSONObject(i);if(x==null)continue;LinearLayout c=col();c.addView(t(x.optString("id"),15,GREEN,true));c.addView(t(x.optString("created_at"),10,MUTED,false));c.addView(t("Total ₹"+x.optInt("total_amount")+"  ·  Paid ₹"+x.optInt("paid_amount"),13,INK,true));c.addView(t("Balance ₹"+Math.max(0,x.optInt("total_amount")-x.optInt("paid_amount"))+"  ·  "+x.optString("payment_status"),12,MUTED,false));card(c);}});}catch(Exception e){runOnUiThread(()->status.setText(e.getMessage()));}});
