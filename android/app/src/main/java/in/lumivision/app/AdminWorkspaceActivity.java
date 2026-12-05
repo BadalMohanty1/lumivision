@@ -43,6 +43,7 @@ public class AdminWorkspaceActivity extends AppCompatActivity {
   LinearLayout hero=col();hero.setPadding(dp(16),dp(17),dp(16),dp(17));hero.setBackground(bg(GREEN,GOLD,18));hero.addView(t("LUMIVISION ADMINISTRATOR",10,0xFFE8D6A7,true));hero.addView(t("Manage appointments, patients and clinic operations.",18,WHITE,true));card(hero);
   module("▤","Appointments & calendar","Requests, confirmation, rescheduling, blocked slots",()->appointments());
   module("♙","Patient directory & records","Search patients, clinical timeline, prescriptions and consent",()->patients());
+  module("＋","Patient registration","Register a new patient account at the clinic",()->registerPatient());
   module("▣","Optical products","Create, edit or deactivate catalogue products",()->products());
   module("▥","Inventory & suppliers","Stock movement ledger, purchases, sales and suppliers",()->inventory());
   module("▣","Orders & fulfillment","Review orders, move fulfilment status and apply inventory safeguards",()->orders());
@@ -81,7 +82,27 @@ public class AdminWorkspaceActivity extends AppCompatActivity {
   new AlertDialog.Builder(this).setTitle("Block clinic time").setView(f).setNegativeButton("Cancel",null).setPositiveButton("Block",(d,w)->{try{JSONObject x=new JSONObject().put("date",date.getText().toString().trim()).put("time",time.getText().toString().trim()).put("reason",reason.getText().toString().trim());api("/admin/slot-block","POST",x,(r,e)->{if(e!=null)dialog(e.getMessage());else{toast("Slot blocked.");slotBlocks();}});}catch(Exception e){dialog(e.getMessage());}}).show();
  }
  private void patients(){
-  frame("PATIENT DIRECTORY");content.addView(t("Search patient accounts",21,GREEN,true));EditText q=input("Name, email or phone","");content.addView(q);btn("SEARCH",()->fetchPatients(q.getText().toString().trim()),true);btn("Create encrypted clinical record",()->createRecord(),false);fetchPatients("");
+  frame("PATIENT DIRECTORY");content.addView(t("Search patient accounts",21,GREEN,true));btn("＋  REGISTER NEW PATIENT",()->registerPatient(),true);EditText q=input("Name, email or phone","");content.addView(q);btn("SEARCH",()->fetchPatients(q.getText().toString().trim()),true);btn("Create encrypted clinical record",()->createRecord(),false);fetchPatients("");
+ }
+ private void registerPatient(){
+  ScrollView sc=new ScrollView(this);LinearLayout f=col();f.setPadding(dp(10),dp(10),dp(10),dp(10));sc.addView(f);
+  EditText name=input("Patient full name *",""),email=input("Email address *",""),phone=input("Mobile number",""); 
+  f.addView(name);f.addView(email);f.addView(phone);
+  f.addView(t("A patient account will be created in the existing LUMIVISION database. A one-time temporary password will be shown after saving; share it securely and ask the patient to change it after sign-in.",11,MUTED,false));
+  new AlertDialog.Builder(this).setTitle("New patient registration").setView(sc).setNegativeButton("Cancel",null).setPositiveButton("Register patient",(d,w)->{
+   String n=name.getText().toString().trim(),em=email.getText().toString().trim(),ph=phone.getText().toString().trim();
+   if(n.length()<2||!android.util.Patterns.EMAIL_ADDRESS.matcher(em).matches()){dialog("Enter the patient's full name and a valid email address.");return;}
+   try{
+    JSONObject payload=new JSONObject().put("name",n).put("email",em).put("phone",ph);
+    api("/admin/patients","POST",payload,(r,e)->{
+     if(e!=null){dialog(e.getMessage());return;}
+     JSONObject p=r.optJSONObject("patient");
+     String patientId=p==null?"":p.optString("id","");
+     String temp=r.optString("temporary_password","");
+     new AlertDialog.Builder(this).setTitle("Patient registered successfully").setMessage("Patient: "+n+"\nPatient ID: "+patientId+"\nTemporary password: "+temp+"\n\nShare this password securely. The patient should change it after signing in.").setPositiveButton("Done",(dd,ww)->patients()).setCancelable(false).show();
+    });
+   }catch(Exception ex){dialog(ex.getMessage());}
+  }).show();
  }
  private void fetchPatients(String q){
   try{api("/admin/patients?q="+URLEncoder.encode(q,"UTF-8"),"GET",null,(r,e)->{if(e!=null){dialog(e.getMessage());return;}JSONArray a=r.optJSONArray("patients");if(a==null||a.length()==0){content.addView(t("No patient accounts found.",12,MUTED,false));return;}for(int i=0;i<a.length();i++){JSONObject p=a.optJSONObject(i);if(p==null)continue;LinearLayout c=col();c.addView(t(p.optString("name","Patient"),15,GREEN,true));c.addView(t(p.optString("email")+"\n"+p.optString("phone")+"\nAppointments: "+p.optInt("appointment_count")+" · Records: "+p.optInt("record_count"),11,MUTED,false));btnIn(c,"OPEN PATIENT TIMELINE",()->timeline(p.optString("email")));card(c);}});}catch(Exception e){dialog(e.getMessage());}
